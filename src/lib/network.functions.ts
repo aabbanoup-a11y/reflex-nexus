@@ -326,7 +326,7 @@ export const networkTurn = createServerFn({ method: "POST" })
         return { text: `تم تسجيل التعديل وتنفيذه ${JSON.stringify(data)}.` };
       });
     }
-    for (const m of text.matchAll(/\\[\\[MERGE:\\s*([^\\]]+?)\\s*\\]\\]/g)) {
+    for (const m of text.matchAll(/\[\[MERGE:\s*([^\]]+?)\s*\]\]/g)) {
       if (jobs++ >= 4) break;
       await run(`🔀 دمج تحديث ${m[1]}`, async () => {
         const result = await n.ghMerge(m[1]!);

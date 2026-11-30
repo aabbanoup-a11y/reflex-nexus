@@ -155,10 +155,10 @@ export async function cfWrite(path: string, method: string, body: string) {
   const url = cfResourceUrl(normalized);
   let response: Response;
   if (normalized.startsWith("workers/scripts/") && verb === "PUT") {
-    const script = String(parsed.script ?? "");
+    const script = String(parsed["script"] ?? "");
     if (!script) throw new Error("بيانات Worker تحتاج حقل script");
-    const mainModule = String(parsed.main_module ?? "worker.js");
-    const metadata = { main_module: mainModule, compatibility_date: String(parsed.compatibility_date ?? "2026-11-12"), bindings: Array.isArray(parsed.bindings) ? parsed.bindings : [] };
+    const mainModule = String(parsed["main_module"] ?? "worker.js");
+    const metadata = { main_module: mainModule, compatibility_date: String(parsed["compatibility_date"] ?? "2026-11-12"), bindings: Array.isArray(parsed["bindings"]) ? parsed["bindings"] : [] };
     const form = new FormData();
     form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
     form.append(mainModule, new Blob([script], { type: "application/javascript+module" }), mainModule);
