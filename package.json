@@ -14,7 +14,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit",
-    "test:capabilities": "bun test src/core/capability-registry.test.ts"
+    "test:capabilities": "bun test src/core/capability-registry.test.ts",
+    "test:scheduler": "bun test src/core/scheduler.test.ts"
   },
   "overrides": {
     "rolldown": "1.2.1"
