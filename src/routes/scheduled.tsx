@@ -85,7 +85,7 @@ function ScheduledPage() {
   const toggle = async (job: Job) => {
     setBusy(true);
     try {
-      await toggleFn({ data: { id: job.id, enabled: !job.enabled, cron: job.cron } });
+      await toggleFn({ data: { id: job.id, enabled: !job.enabled, cron: job.cron, timezone: job.timezone } });
       await load();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
