@@ -66,13 +66,13 @@ async function run(cmd) {
       case "tap_text": case "type_text": {
         const t = await activeTab();
         const [{ result: r }] = await chrome.scripting.executeScript({
-          target: { tabId: t.id }, args: [cmd.kind, String(p.text || "").slice(0, 500)],
-          func: (kind, text) => {
+          target: { tabId: t.id }, args: [cmd.kind, String(p.text || "").slice(0, 500), p.submit === true || p.submit === "true"],
+          func: (kind, text, submit) => {
             if (kind === "type_text") {
               const el = document.activeElement;
               if (!el || !("value" in el)) return "لا يوجد حقل مُركّز";
               el.value = text; el.dispatchEvent(new Event("input", { bubbles: true }));
-              if (p.submit === "true") {
+              if (submit) {
                 el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }));
                 if (el.form?.requestSubmit) el.form.requestSubmit();
                 return "typed-and-submitted";
