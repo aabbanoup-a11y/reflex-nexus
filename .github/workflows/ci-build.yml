@@ -38,6 +38,8 @@ jobs:
         run: npm run typecheck
       - name: Capability registry and execution tests
         run: npm run test:capabilities
+      - name: Scheduler cron and isolation tests
+        run: npm run test:scheduler
       - name: Companion policy tests
         run: npm run test:companion
       - name: Offline planner tests
