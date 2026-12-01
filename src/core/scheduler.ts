@@ -12,6 +12,14 @@ export function validateCron(cron: string) {
 export function scheduleJob(input: Omit<ScheduledJob, "id">): ScheduledJob {
   return { ...input, cron: validateCron(input.cron), name: input.name.trim().slice(0, 120), instruction: input.instruction?.trim().slice(0, 4000) ?? "", timezone: input.timezone || "Africa/Cairo" };
 }
+export function ownedScheduledJob<T extends object>(userId: string, job: T) {
+  if (!userId) throw new Error("هوية المستخدم مطلوبة");
+  return { ...job, user_id: userId };
+}
+export function scopeScheduledJobQuery<T extends { eq: (column: string, value: string) => T }>(query: T, userId: string): T {
+  if (!userId) throw new Error("هوية المستخدم مطلوبة");
+  return query.eq("user_id", userId);
+}
 export function nextRun(cron: string, from: Date) {
   const parts = cron.trim().split(/\s+/); const next = new Date(from.getTime() + 60_000);
   if (parts.length === 5 && parts[0] !== "*" && parts[1] !== "*") { next.setHours(Number(parts[1]) || 0, Number(parts[0]) || 0, 0, 0); if (next <= from) next.setDate(next.getDate() + 1); return next; }

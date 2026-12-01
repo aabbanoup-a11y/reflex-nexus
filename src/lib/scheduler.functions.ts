@@ -1,63 +1,79 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireCloudAuth } from "@/integrations/supabase/runtime-auth";
-import { scheduleJob } from "@/core/scheduler";
+import { nextRun, ownedScheduledJob, scheduleJob, scopeScheduledJobQuery, validateCron } from "@/core/scheduler";
 
 const input = z.object({
-  name: z.string().min(1).max(120),
-  instruction: z.string().min(1).max(4000),
-  cron: z.string().min(9).max(120),
-  timezone: z.string().default("Africa/Cairo"),
+  name: z.string().trim().min(1).max(120),
+  instruction: z.string().trim().min(1).max(4000),
+  cron: z.string().trim().min(9).max(120),
+  timezone: z.string().trim().min(1).max(100).default("Africa/Cairo"),
   enabled: z.boolean().default(true),
 });
+const selection = "id,user_id,name,instruction,cron,timezone,enabled,next_run_at,last_run_at,last_status,created_at,updated_at";
 
 export const listScheduledJobs = createServerFn({ method: "GET" })
   .middleware([requireCloudAuth])
   .handler(async ({ context }) => {
-    // The generated Supabase types predate the scheduled_jobs migration.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const db = context.supabase as any;
-    const { data, error } = await db
-      .from("scheduled_jobs")
-      .select("id,name,instruction,cron,timezone,enabled,next_run_at,created_at")
-      .eq("user_id", context.userId)
-      .order("created_at", { ascending: false })
-      .limit(100);
+    const query = scopeScheduledJobQuery(db.from("scheduled_jobs").select(selection), context.userId);
+    const { data, error } = await query.order("created_at", { ascending: false }).limit(100);
     if (error) throw new Error(error.message);
     return data ?? [];
   });
 
 export const createScheduledJob = createServerFn({ method: "POST" })
   .middleware([requireCloudAuth])
-  .inputValidator((value) => input.parse(value))
+  .inputValidator((value: unknown) => input.parse(value))
   .handler(async ({ context, data }) => {
     const job = scheduleJob(data);
-    // The generated Supabase types predate the scheduled_jobs migration.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const db = context.supabase as any;
-    const { data: row, error } = await db
-      .from("scheduled_jobs")
-      .insert({ user_id: context.userId, ...job })
-      .select("id,name,instruction,cron,timezone,enabled,next_run_at,created_at")
-      .single();
+    const { data: row, error } = await db.from("scheduled_jobs")
+      .insert(ownedScheduledJob(context.userId, { ...job, next_run_at: nextRun(job.cron, new Date()).toISOString() }))
+      .select(selection).single();
+    if (error) throw new Error(error.message);
+    return row;
+  });
+
+export const updateScheduledJob = createServerFn({ method: "POST" })
+  .middleware([requireCloudAuth])
+  .inputValidator((value: unknown) => input.extend({ id: z.string().uuid() }).parse(value))
+  .handler(async ({ context, data }) => {
+    const job = scheduleJob(data);
+    const db = context.supabase as any;
+    const query = scopeScheduledJobQuery(db.from("scheduled_jobs").update({
+      ...job,
+      next_run_at: nextRun(job.cron, new Date()).toISOString(),
+      updated_at: new Date().toISOString(),
+    }).eq("id", data.id), context.userId);
+    const { data: row, error } = await query.select(selection).single();
     if (error) throw new Error(error.message);
     return row;
   });
 
 export const toggleScheduledJob = createServerFn({ method: "POST" })
   .middleware([requireCloudAuth])
-  .inputValidator((value) => z.object({ id: z.string().uuid(), enabled: z.boolean() }).parse(value))
+  .inputValidator((value: unknown) => z.object({ id: z.string().uuid(), enabled: z.boolean(), cron: z.string().max(120).optional() }).parse(value))
   .handler(async ({ context, data }) => {
-    // The generated Supabase types predate the scheduled_jobs migration.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    if (data.cron) validateCron(data.cron);
     const db = context.supabase as any;
-    const { data: row, error } = await db
-      .from("scheduled_jobs")
-      .update({ enabled: data.enabled })
-      .eq("id", data.id)
-      .eq("user_id", context.userId)
-      .select("id,enabled")
-      .single();
+    const query = scopeScheduledJobQuery(db.from("scheduled_jobs").update({
+      enabled: data.enabled,
+      ...(data.enabled && data.cron ? { next_run_at: nextRun(data.cron, new Date()).toISOString() } : {}),
+      updated_at: new Date().toISOString(),
+    }).eq("id", data.id), context.userId);
+    const { data: row, error } = await query.select(selection).single();
+    if (error) throw new Error(error.message);
+    return row;
+  });
+
+export const deleteScheduledJob = createServerFn({ method: "POST" })
+  .middleware([requireCloudAuth])
+  .inputValidator((value: unknown) => z.object({ id: z.string().uuid() }).parse(value))
+  .handler(async ({ context, data }) => {
+    const db = context.supabase as any;
+    const query = scopeScheduledJobQuery(db.from("scheduled_jobs").delete().eq("id", data.id), context.userId);
+    const { data: row, error } = await query.select("id").single();
     if (error) throw new Error(error.message);
     return row;
   });

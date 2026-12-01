@@ -38,7 +38,7 @@ export const queueCompanionCommand = createServerFn({ method: "POST" })
         device_id: data.deviceId,
         user_id: context.userId,
         kind: data.kind,
-        payload: data.payload as import("@/integrations/supabase/types").Json,
+        payload: data.payload as NonNullable<import("@/integrations/supabase/types").Json>,
         requires_approval: false,
         status: "approved",
         approved_at: new Date().toISOString(),
@@ -50,7 +50,7 @@ export const queueCompanionCommand = createServerFn({ method: "POST" })
       ({ data: row, error } = await context.supabase.from("companion_commands").insert({
         ...command,
         kind: "tap_text",
-        payload: { ...data.payload, agent_action: data.kind } as import("@/integrations/supabase/types").Json,
+        payload: { ...data.payload, agent_action: data.kind } as NonNullable<import("@/integrations/supabase/types").Json>,
       }).select("id,device_id,kind,status,requires_approval,created_at").single());
     }
     if (error) throw new Error(error.message);

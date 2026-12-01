@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { requireCloudAuth } from "@/integrations/supabase/runtime-auth";
 
 function cloudflareConfig() {
   const account = process.env["CLOUDFLARE_ACCOUNT_ID"]?.trim();
@@ -59,6 +60,7 @@ const stepSchema = z.object({
 export type AgentStep = z.infer<typeof stepSchema>;
 
 export const planRun = createServerFn({ method: "POST" })
+  .middleware([requireCloudAuth])
   .inputValidator((d) => z.object({ url: z.string().url(), goal: z.string().min(3).max(500) }).parse(d))
   .handler(async ({ data }) => {
     const shot = await screenshot(data.url, []);
@@ -77,6 +79,7 @@ Return JSON: {"summary": string, "steps": [{"title": string, "script": string, "
   });
 
 export const runStep = createServerFn({ method: "POST" })
+  .middleware([requireCloudAuth])
   .inputValidator((d) =>
     z.object({ url: z.string().url(), goal: z.string(), scripts: z.array(z.string()).min(1).max(5) }).parse(d),
   )
@@ -92,6 +95,7 @@ export const runStep = createServerFn({ method: "POST" })
 
 // قراءة نص صفحة حقيقية عبر Cloudflare Browser Rendering (قراءة فقط) لأي مساعد.
 export const browsePage = createServerFn({ method: "POST" })
+  .middleware([requireCloudAuth])
   .inputValidator((d) => z.object({ url: z.string().url() }).parse(d))
   .handler(async ({ data }) => {
     const network = await import("./network.server");
