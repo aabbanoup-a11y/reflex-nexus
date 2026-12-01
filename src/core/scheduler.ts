@@ -76,14 +76,14 @@ async function executeLocalCommand(command: string) {
   }
   return "تم تسجيل المهمة محليًا فقط؛ لم يتم تشغيل وكيل AI أو تنفيذ تعليمات خارجية";
 }
-type DueJob = { id: string; user_id: string; name: string; cron: string; instruction: string; enabled: boolean; next_run_at: string | null };
+type DueJob = { id: string; user_id: string; name: string; cron: string; timezone: string; instruction: string; enabled: boolean; next_run_at: string | null };
 export async function listDueJobs(db: Db, now = new Date()): Promise<DueJob[]> {
-  const { data: jobs, error } = await db.from("scheduled_jobs").select("id,user_id,name,cron,instruction,enabled,next_run_at").eq("enabled", true).lte("next_run_at", now.toISOString()).limit(25);
+  const { data: jobs, error } = await db.from("scheduled_jobs").select("id,user_id,name,cron,timezone,instruction,enabled,next_run_at").eq("enabled", true).lte("next_run_at", now.toISOString()).limit(25);
   if (error) throw new Error(error.message);
   return (jobs ?? []) as DueJob[];
 }
 export async function markJobRun(db: Db, job: DueJob, result: string, now = new Date()) {
-  const { error } = await db.from("scheduled_jobs").update({ last_run_at: now.toISOString(), next_run_at: nextRun(job.cron, now, "Africa/Cairo").toISOString(), last_status: result.slice(0, 500) }).eq("id", job.id).eq("user_id", job.user_id);
+  const { error } = await db.from("scheduled_jobs").update({ last_run_at: now.toISOString(), next_run_at: nextRun(job.cron, now, job.timezone || "Africa/Cairo").toISOString(), last_status: result.slice(0, 500) }).eq("id", job.id).eq("user_id", job.user_id);
   if (error) throw new Error(error.message);
 }
 export async function runDueScheduledJobs(db: Db, now = new Date()) {
