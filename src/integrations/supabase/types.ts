@@ -14,6 +14,18 @@ export type Database = {
   }
   public: {
     Tables: {
+      memory_settings: {
+        Row: { consent: boolean; enabled: boolean; updated_at: string; user_id: string }
+        Insert: { consent?: boolean; enabled?: boolean; updated_at?: string; user_id: string }
+        Update: { consent?: boolean; enabled?: boolean; updated_at?: string; user_id?: string }
+        Relationships: []
+      }
+      user_memories: {
+        Row: { category: string; content_enc: string; created_at: string; id: string; updated_at: string; user_id: string }
+        Insert: { category: string; content_enc: string; created_at?: string; id?: string; updated_at?: string; user_id: string }
+        Update: { category?: string; content_enc?: string; created_at?: string; id?: string; updated_at?: string; user_id?: string }
+        Relationships: []
+      }
       agent_commands: {
         Row: {
           action: string
