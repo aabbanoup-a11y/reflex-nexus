@@ -30,7 +30,7 @@ export async function executeCapability(id: string, rawInput: unknown, context: 
   if (!parsed.success) {
     return failure(id, "failed", "مدخلات الأداة غير صالحة", [...stages, stage("validate", "failed", parsed.error.issues.map((issue) => issue.message).join("؛ ").slice(0, 500))]);
   }
-  stages.push(stage("validate", "completed", "المدخلات والصلاحيات المعلنة صالحة"));
+  stages.push(stage("validate", "completed", "اجتازت المدخلات مخطط الأداة؛ صلاحيات التكامل تُفرض داخل معالج الخدمة وواجهتها الفعلية."));
 
   let observation: CapabilityObservation;
   try {
