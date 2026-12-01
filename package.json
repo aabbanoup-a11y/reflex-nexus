@@ -12,7 +12,9 @@
     "test:offline-planner": "node scripts/offline-planner-check.mjs",
     "self-diagnostic": "node scripts/self-diagnostic.mjs",
     "lint": "eslint .",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "typecheck": "tsc --noEmit",
+    "test:capabilities": "bun test src/core/capability-registry.test.ts"
   },
   "overrides": {
     "rolldown": "1.2.1"
