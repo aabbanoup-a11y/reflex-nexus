@@ -30,16 +30,14 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm install --no-audit --no-fund
-      - name: Set up Bun for capability tests
+      - name: Set up Bun for project tests
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
       - name: TypeScript type check
         run: npm run typecheck
-      - name: Capability registry and execution tests
-        run: npm run test:capabilities
-      - name: Scheduler cron and isolation tests
-        run: npm run test:scheduler
+      - name: Project unit tests
+        run: npm test
       - name: Companion policy tests
         run: npm run test:companion
       - name: Offline planner tests
