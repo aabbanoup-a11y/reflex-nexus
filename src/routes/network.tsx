@@ -114,6 +114,9 @@ export function Network() {
   };
 
   async function round(models: string[]) {
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
+    if (sessionError || !accessToken) throw new Error("انتهت جلسة الدخول. سجّل الدخول مرة أخرى.");
     stop.current = false;
     const effective = chatMode === "all" ? models : networkMode === "economic" ? models.slice(0, 1) : models.slice(0, 3);
     if (chatMode === "all") {
@@ -126,7 +129,7 @@ export function Network() {
             const { runLocal } = await import("@/lib/local-llm");
             opinions.push(`${netLabel(m)}: ${await runLocal(m, "حلل الطلب كرأي داخلي مختصر، لا تصدر أوامر.", ref.current.map((e) => ({ who: e.who, text: e.text })), () => undefined)}`);
           } else {
-            const r = await turn({ data: { model: m, mode: "opinion", thread: ref.current.map((e) => ({ who: e.who === "me" ? "me" : netLabel(e.who), text: e.text.slice(0, 6000) })) } });
+            const r = await turn({ data: { accessToken, model: m, mode: "opinion", thread: ref.current.map((e) => ({ who: e.who === "me" ? "me" : netLabel(e.who), text: e.text.slice(0, 6000) })) } });
             opinions.push(`${netLabel(m)}: ${r.text}`);
           }
         } catch (e) { opinions.push(`${netLabel(m)}: تعذر الرأي (${readableNetworkError(e)})`); }
@@ -138,7 +141,7 @@ export function Network() {
         let unified = synthesis.text;
         let tools: ToolEvent[] = [];
         if (/(افتح|شغل|نفذ|نزّل|نزل|تحميل|عدّل|عدل|اكتب|اضغط|انشر|اقرأ|حلل|ابحث|افحص|نفّذ)/i.test(request)) {
-          const execution = await turn({ data: { model: MANAGER_ID, mode: "execute", thread: [...ref.current.map((e) => ({ who: e.who === "me" ? "me" : netLabel(e.who), text: e.text })), { who: "الفريق", text: synthesis.text }, { who: "me", text: request }] } });
+          const execution = await turn({ data: { accessToken, model: MANAGER_ID, mode: "execute", thread: [...ref.current.map((e) => ({ who: e.who === "me" ? "me" : netLabel(e.who), text: e.text })), { who: "الفريق", text: synthesis.text }, { who: "me", text: request }] } });
           unified += `\n\nنتيجة التنفيذ: ${execution.text}`;
           tools = execution.tools;
         }
@@ -157,7 +160,7 @@ export function Network() {
           push({ id: crypto.randomUUID(), who: m, text });
           continue;
         }
-        const r = await turn({ data: { model: m, mode: "execute", thread: ref.current.map((e) => ({ who: e.who === "me" ? "me" : netLabel(e.who), text: e.text + (e.tools?.length ? "\n" + e.tools.map((t) => `${t.tool}: ${t.text.slice(0, 1500)}`).join("\n") : "") })) } });
+        const r = await turn({ data: { accessToken, model: m, mode: "execute", thread: ref.current.map((e) => ({ who: e.who === "me" ? "me" : netLabel(e.who), text: e.text + (e.tools?.length ? "\n" + e.tools.map((t) => `${t.tool}: ${t.text.slice(0, 1500)}`).join("\n") : "") })) } });
         push({ id: crypto.randomUUID(), who: m, text: r.usedModel !== m ? `${r.text}\n(اتحوّل لـ ${netLabel(r.usedModel)} عشان الأصلي فشل)` : r.text, tools: r.tools });
       } catch (e) {
         push({ id: crypto.randomUUID(), who: m, text: readableNetworkError(e), err: true });
