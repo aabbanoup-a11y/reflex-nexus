@@ -59,6 +59,7 @@ export const createIsolatedCapabilityDraft = createServerFn({ method: "POST" })
       userId: context.userId,
       accessToken: context.accessToken,
       actor: "catalog-ui",
+      approvedCapabilities: ["tool.draft"],
       modelCall: async () => { throw new Error("model calls are unavailable in the catalog UI"); },
     });
     if (result.status !== "succeeded") throw new Error(result.output);
