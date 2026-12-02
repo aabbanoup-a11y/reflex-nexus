@@ -19,6 +19,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { BreathingExercise } from "@/components/BreathingExercise";
 import { UnifiedWorkspaceNav } from "@/components/UnifiedWorkspaceNav";
+import { LocalAIControls } from "@/components/LocalAIControls";
 
 export const Route = createFileRoute("/assistant")({
   component: AssistantPage,
@@ -299,6 +300,7 @@ function AssistantPage() {
               <Button key={m.id} size="sm" variant={model === m.id ? "default" : "outline"} onClick={() => setModel(m.id)} title={m.note}>{m.label}</Button>
             ))}
           </div>
+          <LocalAIControls />
           {memOn?.enabled && <p className="mt-2 text-xs text-muted-foreground">🧠 الذاكرة شغّالة ({memories.length})</p>}
         </div>
       </header>
