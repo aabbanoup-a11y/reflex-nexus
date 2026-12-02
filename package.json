@@ -11,7 +11,7 @@
     "test": "bun test src/core/*.test.ts src/lib/*.test.ts",
     "test:capabilities": "bun test src/core/capability-registry.test.ts",
     "test:scheduler": "bun test src/core/scheduler.test.ts",
-    "typecheck": "bunx tsgo -b --noEmit",
+    "typecheck": "tsc --noEmit",
     "test:companion": "node scripts/companion-policy-check.mjs",
     "test:offline-planner": "node scripts/offline-planner-check.mjs",
     "self-diagnostic": "node scripts/self-diagnostic.mjs",
