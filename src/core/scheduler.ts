@@ -4,13 +4,17 @@ export type ScheduledJob = {
 };
 type Db = { from: (table: string) => any };
 type CronField = { values: Set<number>; wildcard: boolean };
+type CronFields = [CronField, CronField, CronField, CronField, CronField];
 const FIELD_RANGES = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]] as const;
 
 function parseField(source: string, index: number): CronField {
-  const [min, max] = FIELD_RANGES[index];
+  const bounds = FIELD_RANGES[index];
+  if (!bounds) throw new Error("حقل cron غير معروف");
+  const [min, max] = bounds;
   const values = new Set<number>();
   for (const segment of source.split(",")) {
     const [rangePart, stepPart, extra] = segment.split("/");
+    if (rangePart === undefined || rangePart.length === 0) throw new Error("حقل cron فارغ");
     const step = stepPart === undefined ? 1 : Number(stepPart);
     if (!segment || extra !== undefined || !Number.isInteger(step) || step < 1 || step > max - min + 1) throw new Error("خطوة cron غير صالحة");
     let start: number, end: number;
@@ -26,10 +30,10 @@ function parseField(source: string, index: number): CronField {
   if (!values.size) throw new Error("حقل cron فارغ");
   return { values, wildcard: source === "*" };
 }
-function parseCron(cron: string) {
+function parseCron(cron: string): CronFields {
   const fields = cron.trim().split(/\s+/);
   if (fields.length !== 5) throw new Error("صيغة الجدولة يجب أن تحتوي على 5 خانات cron");
-  return fields.map(parseField);
+  return fields.map((field, index) => parseField(field, index)) as CronFields;
 }
 export function validateCron(cron: string) { parseCron(cron); return cron.trim(); }
 
