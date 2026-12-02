@@ -22,7 +22,14 @@ function readSettings(file) {
   }
 }
 
-function registerLocalAI({ app, ipcMain, dialog }) {
+function registerLocalAI({ app, ipcMain, dialog, trustedOrigin }) {
+  const assertTrustedSender = (event) => {
+    let origin = "";
+    try { origin = new URL(event.senderFrame?.url || "").origin; } catch { /* reject below */ }
+    if (!trustedOrigin || origin !== trustedOrigin) {
+      throw new Error("مصدر طلب إعداد النموذج المحلي غير موثوق.");
+    }
+  };
   const settingsFile = path.join(app.getPath("userData"), "local-ai-settings.json");
   let settings = readSettings(settingsFile);
   let processHandle = null;
@@ -43,7 +50,8 @@ function registerLocalAI({ app, ipcMain, dialog }) {
     lastError,
   });
 
-  ipcMain.handle("abanoubai:local-ai:select-runtime", async () => {
+  ipcMain.handle("abanoubai:local-ai:select-runtime", async (event) => {
+    assertTrustedSender(event);
     const result = await dialog.showOpenDialog({
       title: "Select llama-server.exe",
       properties: ["openFile"],
@@ -55,7 +63,8 @@ function registerLocalAI({ app, ipcMain, dialog }) {
     return status();
   });
 
-  ipcMain.handle("abanoubai:local-ai:select-model", async () => {
+  ipcMain.handle("abanoubai:local-ai:select-model", async (event) => {
+    assertTrustedSender(event);
     const result = await dialog.showOpenDialog({
       title: "Select the Qwen GGUF model file",
       properties: ["openFile"],
@@ -67,9 +76,10 @@ function registerLocalAI({ app, ipcMain, dialog }) {
     return status();
   });
 
-  ipcMain.handle("abanoubai:local-ai:status", () => status());
+  ipcMain.handle("abanoubai:local-ai:status", (event) => { assertTrustedSender(event); return status(); });
 
-  ipcMain.handle("abanoubai:local-ai:start", async () => {
+  ipcMain.handle("abanoubai:local-ai:start", async (event) => {
+    assertTrustedSender(event);
     if (running()) return status();
     if (!settings.runtimePath || !fs.existsSync(settings.runtimePath)) {
       throw new Error("حدد ملف llama-server.exe أولاً.");
@@ -107,7 +117,8 @@ function registerLocalAI({ app, ipcMain, dialog }) {
     return status();
   });
 
-  ipcMain.handle("abanoubai:local-ai:stop", async () => {
+  ipcMain.handle("abanoubai:local-ai:stop", async (event) => {
+    assertTrustedSender(event);
     if (running()) {
       const child = processHandle;
       processHandle = null;
@@ -116,7 +127,8 @@ function registerLocalAI({ app, ipcMain, dialog }) {
     return status();
   });
 
-  ipcMain.handle("abanoubai:local-ai:chat", async (_event, input) => {
+  ipcMain.handle("abanoubai:local-ai:chat", async (event, input) => {
+    assertTrustedSender(event);
     if (!running()) throw new Error("المحرك المحلي غير مشغّل.");
     const messages = Array.isArray(input?.messages) ? input.messages.slice(-MAX_MESSAGES) : [];
     if (!messages.length) throw new Error("أرسل رسالة واحدة على الأقل.");
