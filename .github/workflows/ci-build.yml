@@ -131,3 +131,7 @@ jobs:
           deno-version: v2.x
       - name: Type-check agent-control
         run: deno check --node-modules-dir=auto supabase/functions/agent-control/index.ts
+      - name: Type-check Telegram webhook
+        run: deno check --node-modules-dir=auto supabase/functions/telegram-webhook/index.ts
+      - name: Test Telegram webhook security policy
+        run: deno test supabase/functions/telegram-webhook/policy.test.ts
