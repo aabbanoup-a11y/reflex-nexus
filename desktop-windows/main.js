@@ -194,7 +194,7 @@ function createWindow() {
   win.loadURL(APP_URL);
 }
 app.whenReady().then(() => {
-  registerLocalAI({ app, ipcMain, dialog });
+  registerLocalAI({ app, ipcMain, dialog, trustedOrigin: new URL(APP_URL).origin });
   pairing = loadCredentials();
   createWindow();
   if (pairing) connect();
