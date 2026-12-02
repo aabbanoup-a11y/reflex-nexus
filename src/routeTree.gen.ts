@@ -225,6 +225,7 @@ export interface FileRouteTypes {
     | '/history'
     | '/images'
     | '/library'
+    | '/login'
     | '/network'
     | '/plugins'
     | '/projects'
