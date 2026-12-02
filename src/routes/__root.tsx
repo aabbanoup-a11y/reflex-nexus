@@ -126,6 +126,64 @@ function RootComponent() {
   const router = useRouter();
   useAndroidAutoPair();
 
+  // Automatically pair the installed AbanoubAI Chrome extension when this
+  // authenticated workspace is opened. The extension never receives a token
+  // until this app confirms the current Supabase session.
+  useEffect(() => {
+    const postSessionToExtension = async () => {
+      const { data } = await supabase.auth.getSession();
+      const session = data.session;
+      if (!session) {
+        window.postMessage({ source: "abanoubai-web", type: "ABANOUPAI_SESSION", session: null }, window.location.origin);
+        return;
+      }
+      let deviceId = localStorage.getItem("abanoubai.chrome.device-id") || "";
+      if (!deviceId) {
+        deviceId = crypto.randomUUID();
+        localStorage.setItem("abanoubai.chrome.device-id", deviceId);
+      }
+      const { error } = await supabase.from("companion_devices").upsert({
+        id: deviceId,
+        user_id: session.user.id,
+        device_name: "Chrome — هذا الكمبيوتر",
+        platform: "chrome",
+        status: "online",
+        last_seen_at: new Date().toISOString(),
+      }, { onConflict: "id" });
+      if (error) {
+        window.postMessage({ source: "abanoubai-web", type: "ABANOUPAI_PAIR_ERROR", message: error.message }, window.location.origin);
+        return;
+      }
+      window.postMessage({
+        source: "abanoubai-web",
+        type: "ABANOUPAI_SESSION",
+        deviceId,
+        session: {
+          access_token: session.access_token,
+          refresh_token: session.refresh_token,
+          expires_at: session.expires_at,
+          user_id: session.user.id,
+        },
+      }, window.location.origin);
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== window || event.origin !== window.location.origin) return;
+      if (event.data?.source === "abanoubai-extension" && event.data?.type === "ABANOUPAI_EXTENSION_READY") {
+        void postSessionToExtension();
+      }
+    };
+    window.addEventListener("message", onMessage);
+    const { data: auth } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "SIGNED_OUT") {
+        void postSessionToExtension();
+      }
+    });
+    return () => {
+      window.removeEventListener("message", onMessage);
+      auth.subscription.unsubscribe();
+    };
+  }, []);
+
   useEffect(() => {
     const inIframe = (() => {
       try {
