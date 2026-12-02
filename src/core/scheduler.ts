@@ -62,7 +62,7 @@ export function nextRun(cron: string, from: Date, timezone = "Africa/Cairo") {
   while (candidate.getTime() <= limit) {
     const parts = formatter.formatToParts(candidate);
     const get = (key: string) => Number(parts.find((part) => part.type === key)?.value);
-    const weekday = weekdayMap[parts.find((part) => part.type === "weekday")?.value ?? "Sun"];
+    const weekday = weekdayMap[parts.find((part) => part.type === "weekday")?.value ?? "Sun"] ?? 0;
     const [minute, hour, day, month, dow] = fields;
     const dayMatch = day.values.has(get("day")), dowMatch = dow.values.has(weekday);
     const calendarMatch = day.wildcard && dow.wildcard ? true : day.wildcard ? dowMatch : dow.wildcard ? dayMatch : dayMatch || dowMatch;
