@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as AgentRouteImport } from './routes/agent'
+import { Route as AgentraRouteImport } from './routes/agentra'
 import { Route as AssistantRouteImport } from './routes/assistant'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as ChatRouteImport } from './routes/chat'
@@ -41,6 +42,11 @@ const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
 const AgentRoute = AgentRouteImport.update({
   id: '/agent',
   path: '/agent',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AgentraRoute = AgentraRouteImport.update({
+  id: '/agentra',
+  path: '/agentra',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AssistantRoute = AssistantRouteImport.update({
@@ -127,6 +133,7 @@ const ChatIdRoute = ChatIdRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/agent': typeof AgentRoute
+  '/agentra': typeof AgentraRoute
   '/assistant': typeof AssistantRoute
   '/auth': typeof AuthRoute
   '/chat': typeof ChatRouteWithChildren
@@ -147,6 +154,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/agent': typeof AgentRoute
+  '/agentra': typeof AgentraRoute
   '/assistant': typeof AssistantRoute
   '/auth': typeof AuthRoute
   '/chat': typeof ChatRouteWithChildren
@@ -169,6 +177,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/agent': typeof AgentRoute
+  '/agentra': typeof AgentraRoute
   '/assistant': typeof AssistantRoute
   '/auth': typeof AuthRoute
   '/chat': typeof ChatRouteWithChildren
@@ -191,6 +200,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/agent'
+    | '/agentra'
     | '/assistant'
     | '/auth'
     | '/chat'
@@ -211,6 +221,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/agent'
+    | '/agentra'
     | '/assistant'
     | '/auth'
     | '/chat'
@@ -232,6 +243,7 @@ export interface FileRouteTypes {
     | '/'
     | '/_authenticated'
     | '/agent'
+    | '/agentra'
     | '/assistant'
     | '/auth'
     | '/chat'
@@ -254,6 +266,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AgentRoute: typeof AgentRoute
+  AgentraRoute: typeof AgentraRoute
   AssistantRoute: typeof AssistantRoute
   AuthRoute: typeof AuthRoute
   ChatRoute: typeof ChatRouteWithChildren
@@ -289,6 +302,13 @@ declare module '@tanstack/react-router' {
       path: '/agent'
       fullPath: '/agent'
       preLoaderRoute: typeof AgentRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/agentra': {
+      id: '/agentra'
+      path: '/agentra'
+      fullPath: '/agentra'
+      preLoaderRoute: typeof AgentraRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/assistant': {
@@ -435,6 +455,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AgentRoute: AgentRoute,
+  AgentraRoute: AgentraRoute,
   AssistantRoute: AssistantRoute,
   AuthRoute: AuthRoute,
   ChatRoute: ChatRouteWithChildren,
