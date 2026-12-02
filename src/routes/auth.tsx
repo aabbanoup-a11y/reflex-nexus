@@ -48,7 +48,7 @@ function AuthPage() {
     void supabase.auth.getUser().then(async ({ data }) => {
       if (!active || !data.user) return;
       try { await ensureUserProfile(data.user); } catch { /* profile creation can retry after navigation */ }
-      await navigate({ to: "/memory", replace: true });
+      await navigate({ to: "/", replace: true });
     });
     return () => { active = false; };
   }, [navigate]);
@@ -108,7 +108,7 @@ function AuthPage() {
         console.error("profile setup after sign-in failed", error);
       }
     }
-    await navigate({ to: "/memory", replace: true });
+    await navigate({ to: "/", replace: true });
   }
 
   async function googleAuth() {
