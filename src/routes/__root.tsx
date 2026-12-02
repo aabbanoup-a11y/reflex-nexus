@@ -23,6 +23,14 @@ declare global {
       pair(data: { deviceId: string; accessToken: string; refreshToken: string; userId: string }): Promise<{ paired: boolean }>;
       stop(): Promise<{ paired: boolean }>;
       status(): Promise<{ paired: boolean; deviceId: string | null }>;
+      localAI?: {
+        selectRuntime(): Promise<{ configured: boolean; runtimeSelected: boolean; modelSelected: boolean; running: boolean; endpoint: string | null; modelName: string | null; lastError: string | null }>;
+        selectModel(): Promise<{ configured: boolean; runtimeSelected: boolean; modelSelected: boolean; running: boolean; endpoint: string | null; modelName: string | null; lastError: string | null }>;
+        status(): Promise<{ configured: boolean; runtimeSelected: boolean; modelSelected: boolean; running: boolean; endpoint: string | null; modelName: string | null; lastError: string | null }>;
+        start(): Promise<{ configured: boolean; runtimeSelected: boolean; modelSelected: boolean; running: boolean; endpoint: string | null; modelName: string | null; lastError: string | null }>;
+        stop(): Promise<{ configured: boolean; runtimeSelected: boolean; modelSelected: boolean; running: boolean; endpoint: string | null; modelName: string | null; lastError: string | null }>;
+        chat(messages: { role: "system" | "user" | "assistant"; content: string }[]): Promise<{ content: string; model: string; local: boolean }>;
+      };
     };
   }
 }
