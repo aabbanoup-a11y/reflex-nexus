@@ -11,6 +11,23 @@ export async function runLocal(
   thread: { who: string; text: string }[],
   onProgress?: (msg: string) => void,
 ): Promise<string> {
+  if (typeof window !== "undefined" && window.AbanoubAIWindows?.localAI) {
+    const localAI = window.AbanoubAIWindows.localAI;
+    const state = await localAI.status();
+    if (!state.running) {
+      throw new Error("النموذج المحلي على Windows غير مشغّل. افتح إعداداته من لوحة المساعد وشغّله أولاً.");
+    }
+    const messages = [
+      { role: "system" as const, content: system },
+      ...thread.slice(-12).map((message) => ({
+        role: (message.who === "me" ? "user" : "assistant") as "user" | "assistant",
+        content: message.who === "me" ? message.text : "[" + message.who + "] " + message.text,
+      })),
+    ];
+    const result = await localAI.chat(messages);
+    return result.content;
+  }
+
   if (!localSupported()) throw new Error("الجهاز ده مش بيدعم تشغيل النماذج أوفلاين (WebGPU). جرّب Chrome حديث.");
   const model = id.replace(/^local\//, "");
   let eng = engines.get(model);
