@@ -1,20 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import {
-  Activity,
   BookOpen,
-  Bot,
-  Brain,
   CalendarDays,
   Folder,
   Home,
-  Image,
-  Laptop,
   Menu,
   MessageSquare,
   MessageSquarePlus,
   Moon,
-  Network,
   Plug,
   Plus,
   Sparkles,
