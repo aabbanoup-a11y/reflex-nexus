@@ -83,8 +83,13 @@ function ChatPage() {
       model = "phone-command-fallback";
     } else {
       try {
+        const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+        if (sessionError || !sessionData.session?.access_token) {
+          throw new Error("انتهت جلسة الدخول. سجّل الدخول مرة أخرى.");
+        }
         const agent = await runAgent({
           data: {
+            accessToken: sessionData.session.access_token,
             model: MANAGER_ID,
             mode: "execute",
             thread: [...messages, localUserMessage].map((message) => ({

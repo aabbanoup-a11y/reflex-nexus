@@ -81,11 +81,13 @@ export function DeviceStatusCard() {
       </div>
     );
   const phone = devs?.find((d) => d.platform === "android");
-  const chrome = devs?.find((d) => d.platform !== "android");
+  const windows = devs?.find((d) => d.platform === "windows");
+  const chrome = devs?.find((d) => d.platform === "chrome");
   const online = (d?: Dev) => !!d && d.status === "online";
   return (
     <div className="mt-4 flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3 text-sm">
       <span>📱 الهاتف: <b className={online(phone) ? "text-primary" : "text-muted-foreground"}>{phone ? (online(phone) ? "متصل" : "غير متصل") : "لم يُربط بعد"}</b></span>
+      <span>💻 الكمبيوتر: <b className={online(windows) ? "text-primary" : "text-muted-foreground"}>{windows ? (online(windows) ? "متصل" : "غير متصل") : "لم يُربط بعد"}</b></span>
       <span>🌐 Chrome: <b className={online(chrome) ? "text-primary" : "text-muted-foreground"}>{chrome ? (online(chrome) ? "متصل" : "غير متصل") : "لم يُربط بعد"}</b></span>
       {inApp && !a11y && (
         <button className="rounded-md border px-2 py-1" onClick={() => bridge()?.openAccessibility()}>فعّل إمكانية الوصول مرة واحدة</button>

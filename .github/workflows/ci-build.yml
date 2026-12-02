@@ -120,6 +120,32 @@ jobs:
           gh pr ready "$PR_NUMBER" || true
           gh pr merge "$PR_NUMBER" --squash --delete-branch
 
+  windows-desktop:
+    name: Windows desktop installer
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install desktop dependencies
+        working-directory: desktop-windows
+        run: npm install --no-audit --no-fund
+      - name: Check Windows desktop sources
+        working-directory: desktop-windows
+        run: npm run check
+      - name: Build Windows installer
+        working-directory: desktop-windows
+        run: npm run dist
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: abanoubai-windows-installer
+          path: desktop-windows/dist/*.exe
+          if-no-files-found: error
+          retention-days: 14
+
   edge-functions:
     name: Supabase Edge Function type check
     runs-on: ubuntu-latest

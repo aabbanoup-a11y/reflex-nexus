@@ -29,7 +29,7 @@ export const createScheduledJob = createServerFn({ method: "POST" })
     const job = scheduleJob(data);
     const db = context.supabase as any;
     const { data: row, error } = await db.from("scheduled_jobs")
-      .insert(ownedScheduledJob(context.userId, { ...job, next_run_at: nextRun(job.cron, new Date()).toISOString() }))
+      .insert(ownedScheduledJob(context.userId, { ...job, next_run_at: nextRun(job.cron, new Date(), job.timezone).toISOString() }))
       .select(selection).single();
     if (error) throw new Error(error.message);
     return row;
@@ -53,13 +53,13 @@ export const updateScheduledJob = createServerFn({ method: "POST" })
 
 export const toggleScheduledJob = createServerFn({ method: "POST" })
   .middleware([requireCloudAuth])
-  .inputValidator((value: unknown) => z.object({ id: z.string().uuid(), enabled: z.boolean(), cron: z.string().max(120).optional() }).parse(value))
+  .inputValidator((value: unknown) => z.object({ id: z.string().uuid(), enabled: z.boolean(), cron: z.string().max(120).optional(), timezone: z.string().max(100).optional() }).parse(value))
   .handler(async ({ context, data }) => {
     if (data.cron) validateCron(data.cron);
     const db = context.supabase as any;
     const query = scopeScheduledJobQuery(db.from("scheduled_jobs").update({
       enabled: data.enabled,
-      ...(data.enabled && data.cron ? { next_run_at: nextRun(data.cron, new Date()).toISOString() } : {}),
+      ...(data.enabled && data.cron ? { next_run_at: nextRun(data.cron, new Date(), data.timezone || "Africa/Cairo").toISOString() } : {}),
       updated_at: new Date().toISOString(),
     }).eq("id", data.id), context.userId);
     const { data: row, error } = await query.select(selection).single();

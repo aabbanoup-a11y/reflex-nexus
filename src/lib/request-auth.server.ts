@@ -34,3 +34,13 @@ export async function authenticateRequest(request: Request): Promise<RequestAuth
   if (error || !data.user) throw new Error("Unauthorized");
   return { supabase, userId: data.user.id, claims: data.user, accessToken };
 }
+
+
+/** Authenticates a client-supplied Supabase access token for a server function call. */
+export async function authenticateAccessToken(accessToken: string): Promise<RequestAuth> {
+  const token = accessToken.trim();
+  if (!token || token.length > 4096) throw new Error("Unauthorized");
+  return authenticateRequest(new Request("https://abanoubai.internal/network-turn", {
+    headers: { Authorization: `Bearer ${token}` },
+  }));
+}

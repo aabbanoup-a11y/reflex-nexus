@@ -1,7 +1,7 @@
 // AbanoubAI Companion — Chrome extension service worker.
 // Listens to Lovable Cloud Realtime for approved commands on this device only (RLS-scoped via user token).
-const SUPABASE_URL = "https://c--f343cb8e-77bb-41d3-b7e1-5d6f7dc4998f-prod.lovable.cloud";
-const KEY = "sb_publishable_F8v4MSocHPMF0RSQpbZFvw_-DivRfUB";
+const SUPABASE_URL = "https://wobfdslqlmvlatyrtgkd.supabase.co";
+const KEY = "sb_publishable_mvMX_Ih1Dri5MOmYTq02Gw_2a_iFiwZ";
 let ws = null, hb = null, ref = 1;
 
 const get = () => chrome.storage.local.get(["session", "deviceId", "enabled"]);
@@ -66,13 +66,13 @@ async function run(cmd) {
       case "tap_text": case "type_text": {
         const t = await activeTab();
         const [{ result: r }] = await chrome.scripting.executeScript({
-          target: { tabId: t.id }, args: [cmd.kind, String(p.text || "").slice(0, 500)],
-          func: (kind, text) => {
+          target: { tabId: t.id }, args: [cmd.kind, String(p.text || "").slice(0, 500), p.submit === true || p.submit === "true"],
+          func: (kind, text, submit) => {
             if (kind === "type_text") {
               const el = document.activeElement;
               if (!el || !("value" in el)) return "لا يوجد حقل مُركّز";
               el.value = text; el.dispatchEvent(new Event("input", { bubbles: true }));
-              if (p.submit === "true") {
+              if (submit) {
                 el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }));
                 if (el.form?.requestSubmit) el.form.requestSubmit();
                 return "typed-and-submitted";
@@ -125,6 +125,18 @@ async function connect() {
   ws.onclose = () => { ws = null; clearInterval(hb); };
 }
 
+async function pairSession(deviceId, session) {
+  // A refreshed access token must be used for the Realtime join as well.
+  if (ws) {
+    ws.onclose = null;
+    ws.close();
+    ws = null;
+  }
+  clearInterval(hb);
+  await chrome.storage.local.set({ session, deviceId, enabled: true });
+  await connect();
+}
+
 async function disconnect() {
   const { deviceId } = await get();
   await chrome.storage.local.set({ enabled: false });
@@ -135,8 +147,7 @@ async function disconnect() {
 chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
   (async () => {
     if (msg?.type === "pair" && msg.session && msg.deviceId) {
-      await chrome.storage.local.set({ session: msg.session, deviceId: msg.deviceId, enabled: true });
-      await connect(); reply({ ok: true });
+      await pairSession(msg.deviceId, msg.session); reply({ ok: true });
     } else if (msg?.type === "ping") {
       const { deviceId, enabled } = await get(); reply({ ok: true, deviceId, enabled });
     } else reply({ ok: false });
@@ -145,6 +156,10 @@ chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
 });
 chrome.runtime.onMessage.addListener((msg, _s, reply) => {
   (async () => {
+    if (msg?.type === "autoPair" && msg.session?.access_token && msg.deviceId) {
+      await pairSession(msg.deviceId, msg.session);
+    }
+    if (msg?.type === "signedOut") await disconnect();
     if (msg?.type === "stop") await disconnect();
     if (msg?.type === "start") { await chrome.storage.local.set({ enabled: true }); await connect(); }
     reply(await get().then((x) => ({ enabled: x.enabled, paired: !!x.deviceId })));

@@ -1,20 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import {
-  Activity,
   BookOpen,
-  Bot,
-  Brain,
   CalendarDays,
   Folder,
   Home,
-  Image,
-  Laptop,
   Menu,
   MessageSquare,
   MessageSquarePlus,
   Moon,
-  Network,
   Plug,
   Plus,
   Sparkles,
@@ -33,29 +27,18 @@ type NavGroup = { label: string; items: NavItem[] };
 
 const navGroups: NavGroup[] = [
   {
-    label: "الذكاء والتنفيذ",
+    label: "العمل اليومي",
     items: [
       { label: "المساعد الذكي", icon: Sparkles, to: "/assistant" },
-      { label: "شبكة النماذج", icon: Network, to: "/network" },
-      { label: "الوكلاء", icon: Bot, to: "/agent" },
       { label: "التخطيط والمهام", icon: CalendarDays, to: "/scheduled" },
-      { label: "سجل النشاط", icon: Activity, to: "/history" },
+      { label: "الأجهزة المتصلة", icon: Smartphone, to: "/companion" },
     ],
   },
   {
-    label: "المعرفة والمساحات",
+    label: "مساحة العمل",
     items: [
-      { label: "الذاكرة", icon: Brain, to: "/_authenticated/memory" },
       { label: "المشروعات", icon: Folder, to: "/projects" },
       { label: "المكتبة", icon: BookOpen, to: "/library" },
-      { label: "الصور والمخرجات", icon: Image, to: "/images" },
-    ],
-  },
-  {
-    label: "الأجهزة والتكاملات",
-    items: [
-      { label: "أجهزة متصلة", icon: Smartphone, to: "/_authenticated/companion" },
-      { label: "المتصفح السحابي", icon: Laptop, to: "/remote" },
       { label: "التكاملات", icon: Plug, to: "/plugins" },
     ],
   },
@@ -300,6 +283,15 @@ export function ChatSidebar() {
         </nav>
 
         <div className="border-t border-sidebar-border p-4">
+          {!user && (
+            <Link
+              to="/auth"
+              onClick={closeDrawer}
+              className="mb-3 flex min-h-11 w-full items-center justify-center rounded-xl border border-primary/45 bg-primary/10 px-4 py-3 text-sm font-bold text-primary transition hover:bg-primary/15"
+            >
+              تسجيل الدخول أو إنشاء حساب
+            </Link>
+          )}
           <div className="mb-3 flex items-center justify-between rounded-xl bg-sidebar-accent/70 px-3 py-2.5">
             <div className="flex items-center gap-2.5">
               <span className="grid size-8 place-items-center rounded-full border border-primary/35 bg-primary/10 text-xs font-bold text-primary">
