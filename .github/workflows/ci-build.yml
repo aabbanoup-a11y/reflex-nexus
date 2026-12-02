@@ -134,6 +134,9 @@ jobs:
       - name: Install desktop dependencies
         working-directory: desktop-windows
         run: npm install --no-audit --no-fund
+      - name: Check Windows desktop sources
+        working-directory: desktop-windows
+        run: npm run check
       - name: Build Windows installer
         working-directory: desktop-windows
         run: npm run dist
