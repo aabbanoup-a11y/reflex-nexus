@@ -7,7 +7,7 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win nsis",
-    "check": "node --check main.js && node --check preload.js"
+    "check": "node --check main.js && node --check preload.js && node --check local-ai.js"
   },
   "devDependencies": {
     "electron": "^41.0.0",
@@ -22,6 +22,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "local-ai.js",
       "package.json"
     ],
     "win": {
