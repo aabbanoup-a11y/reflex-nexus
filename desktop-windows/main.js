@@ -1,4 +1,5 @@
-const { app, BrowserWindow, ipcMain, safeStorage, shell, Notification } = require("electron");
+const { app, BrowserWindow, ipcMain, safeStorage, shell, Notification, dialog } = require("electron");
+const { registerLocalAI } = require("./local-ai");
 const path = require("node:path");
 const fs = require("node:fs");
 const WebSocket = require("ws");
@@ -193,6 +194,7 @@ function createWindow() {
   win.loadURL(APP_URL);
 }
 app.whenReady().then(() => {
+  registerLocalAI({ app, ipcMain, dialog });
   pairing = loadCredentials();
   createWindow();
   if (pairing) connect();
