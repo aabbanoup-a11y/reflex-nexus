@@ -8,6 +8,8 @@ const SUPABASE_KEY = "sb_publishable_mvMX_Ih1Dri5MOmYTq02Gw_2a_iFiwZ";
 const APP_URL = process.env.ABANOUPAI_APP_URL || "https://reflex-nexus.lovable.app";
 let socket;
 let heartbeat;
+let reconnectTimer;
+let stopping = false;
 let pairing = null;
 
 function credentialsPath() { return path.join(app.getPath("userData"), "pairing.bin"); }
@@ -113,12 +115,15 @@ async function execute(command) {
   }
 }
 function stopConnection() {
+  stopping = true;
+  clearTimeout(reconnectTimer);
   clearInterval(heartbeat);
   heartbeat = null;
   if (socket) { socket.removeAllListeners(); socket.close(); socket = null; }
   if (pairing) void patchDevice("offline");
 }
 function connect() {
+  stopping = false;
   if (!pairing?.deviceId || !pairing?.accessToken || (socket && socket.readyState <= WebSocket.OPEN)) return;
   const endpoint = SUPABASE_URL.replace("https://", "wss://") + `/realtime/v1/websocket?apikey=${SUPABASE_KEY}&vsn=1.0.0`;
   socket = new WebSocket(endpoint);
@@ -149,6 +154,7 @@ function connect() {
     heartbeat = null;
     socket = null;
     void patchDevice("offline");
+    if (!stopping && pairing) reconnectTimer = setTimeout(connect, 5000);
   });
   socket.on("error", () => {});
 }
