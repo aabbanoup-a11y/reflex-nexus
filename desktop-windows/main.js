@@ -164,9 +164,9 @@ function connect() {
 }
 ipcMain.handle("abanoubai:pair", async (_event, data) => {
   if (!data?.deviceId || !data?.accessToken || !data?.refreshToken || !data?.userId) throw new Error("بيانات الربط غير مكتملة");
+  stopConnection();
   pairing = { deviceId: data.deviceId, accessToken: data.accessToken, refreshToken: data.refreshToken, userId: data.userId };
   saveCredentials(pairing);
-  stopConnection();
   connect();
   return { paired: true };
 });
