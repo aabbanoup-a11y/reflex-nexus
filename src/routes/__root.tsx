@@ -173,8 +173,8 @@ function RootComponent() {
     };
     void supabase.auth.getSession().then(({ data }) => pairDesktop(data.session));
     const { data } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") void pairDesktop(session);
-      if (event === "SIGNED_OUT") void pairDesktop(null);
+      if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") queueMicrotask(() => void pairDesktop(session));
+      if (event === "SIGNED_OUT") queueMicrotask(() => void pairDesktop(null));
     });
     return () => data.subscription.unsubscribe();
   }, []);
@@ -229,7 +229,7 @@ function RootComponent() {
     window.addEventListener("message", onMessage);
     const { data: auth } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "SIGNED_OUT") {
-        void postSessionToExtension(session);
+        queueMicrotask(() => void postSessionToExtension(session));
       }
     });
     return () => {
