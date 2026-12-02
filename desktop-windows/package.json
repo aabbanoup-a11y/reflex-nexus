@@ -6,7 +6,8 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win nsis"
+    "dist": "electron-builder --win nsis",
+    "check": "node --check main.js && node --check preload.js"
   },
   "devDependencies": {
     "electron": "^41.0.0",
