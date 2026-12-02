@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
+import { requireCloudAuth } from "@/integrations/supabase/runtime-auth";
 import { z } from "zod";
 import { MANAGER_ID, MANAGER_LABEL, NET_MODELS, REPOS } from "./models30";
 import { loadConsentedMemoryContext } from "./memory.functions";
