@@ -1,12 +1,14 @@
 import { createServerFn } from "@tanstack/react-start";
+import { createClient } from "@supabase/supabase-js";
+import type { Database } from "@/integrations/supabase/types";
 import { z } from "zod";
 import { MANAGER_ID, MANAGER_LABEL, NET_MODELS, REPOS } from "./models30";
-import { requireCloudAuth } from "@/integrations/supabase/runtime-auth";
 import { loadConsentedMemoryContext } from "./memory.functions";
 import { discoverCapabilities } from "@/core/capability-registry";
 import { executeCapabilityText, type CapabilityExecution } from "@/core/capability-executor";
 
 const Turn = z.object({
+  accessToken: z.string().min(20).max(4096),
   model: z.string().min(1),
   thread: z.array(z.object({ who: z.string(), text: z.string() })).max(200),
   mode: z.enum(["execute", "opinion"]).default("execute"),
@@ -60,10 +62,35 @@ function deterministicPhoneCall(request: string) {
   return `[[CAPABILITY:phone.command|${JSON.stringify({ kind: "open_app", payload: { package: packages[app.toLowerCase()] ?? app } })}]]`;
 }
 
+async function createUserContext(accessToken: string) {
+  const url = process.env["SUPABASE_URL"];
+  const key = process.env["SUPABASE_PUBLISHABLE_KEY"] || process.env["SUPABASE_ANON_KEY"];
+  if (!url || !key) throw new Error("Supabase server connection is not configured");
+
+  const userClient = createClient<Database>(url, key, {
+    global: {
+      fetch: (input, init) => {
+        const headers = new Headers(
+          typeof Request !== "undefined" && input instanceof Request ? input.headers : undefined,
+        );
+        if (init?.headers) new Headers(init.headers).forEach((value, name) => headers.set(name, value));
+        headers.set("apikey", key);
+        headers.set("Authorization", `Bearer ${accessToken}`);
+        return fetch(input, { ...init, headers });
+      },
+    },
+    auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
+  });
+
+  const { data, error } = await userClient.auth.getUser(accessToken);
+  if (error || !data.user) throw new Error("Unauthorized");
+  return { supabase: userClient, userId: data.user.id, accessToken };
+}
+
 export const networkTurn = createServerFn({ method: "POST" })
-  .middleware([requireCloudAuth])
   .inputValidator((input: unknown) => Turn.parse(input))
-  .handler(async ({ data, context }): Promise<TurnReply> => {
+  .handler(async ({ data }): Promise<TurnReply> => {
+    const context = await createUserContext(data.accessToken);
     const n = await import("./network.server");
     // Importing the runtime registers exactly the same executable registry for every model.
     await import("./capability-runtime.server");
