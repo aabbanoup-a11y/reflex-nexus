@@ -21,9 +21,26 @@ function loadCredentials() {
     return JSON.parse(safeStorage.decryptString(fs.readFileSync(credentialsPath())));
   } catch { return null; }
 }
+async function refreshSession() {
+  if (!pairing?.refreshToken) return false;
+  const response = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+    method: "POST",
+    headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh_token: pairing.refreshToken }),
+  });
+  if (!response.ok) return false;
+  const session = await response.json();
+  pairing = {
+    ...pairing,
+    accessToken: session.access_token,
+    refreshToken: session.refresh_token,
+  };
+  saveCredentials(pairing);
+  return true;
+}
 async function rest(pathname, method, body) {
   if (!pairing?.accessToken) throw new Error("Desktop is not paired");
-  const response = await fetch(`${SUPABASE_URL}/rest/v1/${pathname}`, {
+  const send = () => fetch(`${SUPABASE_URL}/rest/v1/${pathname}`, {
     method,
     headers: {
       apikey: SUPABASE_KEY,
@@ -33,6 +50,8 @@ async function rest(pathname, method, body) {
     },
     body: body ? JSON.stringify(body) : undefined,
   });
+  let response = await send();
+  if (response.status === 401 && await refreshSession()) response = await send();
   if (!response.ok) throw new Error(`Supabase ${response.status}: ${await response.text()}`);
 }
 async function patchDevice(status) {
