@@ -42,6 +42,7 @@ type Suggestion = { category: "preference" | "trait" | "goal" | "habit"; content
 function AssistantPage() {
   const [active, setActive] = useState<AssistantKey>("manager");
   const [model, setModel] = useState<string>("auto");
+  const [windowsLocalAI, setWindowsLocalAI] = useState(false);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -65,6 +66,10 @@ function AssistantPage() {
   // محادثة واحدة مشتركة بين كل المساعدين ومحفوظة على الجهاز.
   const key = "shared";
   const messages = threads[key] ?? [];
+
+  useEffect(() => {
+    setWindowsLocalAI(Boolean(window.AbanoubAIWindows?.localAI));
+  }, []);
 
   useEffect(() => {
     try {
@@ -174,7 +179,7 @@ function AssistantPage() {
       const msg = err instanceof Error ? err.message : "حصل خطأ";
       if (!isLocal(m)) {
         try {
-          const localId = MODELS.find((option) => option.id.startsWith("local/"))?.id;
+          const localId = MODELS.find((option) => option.id.includes("Qwen2.5-1.5B"))?.id;
           if (localId) {
             const localText = await (await import("@/lib/local-llm")).runLocal(localId, a.system, msgs.map((message) => ({ who: message.role === "user" ? "me" : a.name, text: message.content })), () => undefined);
             if (publish) push(thread, { role: "assistant", content: localText, author: `${a.emoji} ${a.name}`, model: localId });
@@ -296,8 +301,8 @@ function AssistantPage() {
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <Button size="sm" variant={model === "auto" ? "default" : "outline"} onClick={() => setModel("auto")}>تلقائي: نموذج لكل مساعد</Button>
-            {MODELS.map((m) => (
-              <Button key={m.id} size="sm" variant={model === m.id ? "default" : "outline"} onClick={() => setModel(m.id)} title={m.note}>{m.label}</Button>
+            {MODELS.filter((m) => !windowsLocalAI || !isLocal(m.id) || m.id.includes("Qwen2.5-1.5B")).map((m) => (
+              <Button key={m.id} size="sm" variant={model === m.id ? "default" : "outline"} onClick={() => setModel(m.id)} title={m.note}>{windowsLocalAI && isLocal(m.id) ? "Qwen 1.5B CPU (Windows)" : m.label}</Button>
             ))}
           </div>
           <LocalAIControls />
