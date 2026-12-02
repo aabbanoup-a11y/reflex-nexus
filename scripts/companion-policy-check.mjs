@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 
 const companion = fs.readFileSync("src/routes/_authenticated/companion.tsx", "utf8");
-const network = fs.readFileSync("src/lib/network.functions.ts", "utf8");
 const agentRuntime = fs.readFileSync("src/lib/agent-runtime.server.ts", "utf8");
 const runtime = fs.readFileSync("src/lib/capability-runtime.server.ts", "utf8");
 const migration = fs.readFileSync("supabase/migrations/20261002152000_companion_control_commands.sql", "utf8");
