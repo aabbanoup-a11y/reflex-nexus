@@ -194,6 +194,11 @@ export function Network() {
     }))).join("\n\n")}` : "";
     const t = `${value.trim()}${fileContext}`.trim();
     if (!t || busy) return;
+    if (uid === undefined) return;
+    if (!uid) {
+      push({ id: crypto.randomUUID(), who: MANAGER_ID, text: "لازم تسجّل الدخول أولًا قبل استخدام النماذج السحابية وحفظ المحادثة.", err: true });
+      return;
+    }
     setInput("");
     setPendingFiles([]);
     push({ id: crypto.randomUUID(), who: "me", text: t, attachments: files.map((f) => ({ name: f.name, type: f.type, size: f.size })) });
@@ -299,7 +304,7 @@ export function Network() {
             إرفاق صورة/فيديو/مستند
             <input type="file" multiple className="hidden" accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.md,.json" onChange={(e) => setPendingFiles((old) => [...old, ...Array.from(e.target.files ?? [])])} />
           </label>
-          <Button onClick={send} disabled={!!busy || picked.length === 0}>ابعت ({picked.length})</Button>
+          <Button onClick={send} disabled={!!busy || picked.length === 0 || uid !== undefined && !uid}>ابعت ({picked.length})</Button>
           <Button variant={voiceOn ? "destructive" : "outline"} onClick={toggleVoice}>{voiceOn ? "إيقاف استدعاء AbanoupAi" : "استدعاء AbanoupAi صوتيًا"}</Button>
           {busy && <Button variant="destructive" onClick={() => (stop.current = true)}>إيقاف</Button>}
         </div>
