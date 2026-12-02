@@ -125,38 +125,42 @@ function stopConnection() {
 function connect() {
   stopping = false;
   if (!pairing?.deviceId || !pairing?.accessToken || (socket && socket.readyState <= WebSocket.OPEN)) return;
-  const endpoint = SUPABASE_URL.replace("https://", "wss://") + `/realtime/v1/websocket?apikey=${SUPABASE_KEY}&vsn=1.0.0`;
-  socket = new WebSocket(endpoint);
-  socket.on("open", () => {
-    socket.send(JSON.stringify({
-      topic: `realtime:companion-${pairing.deviceId}`,
-      event: "phx_join",
-      ref: "1",
-      payload: {
-        access_token: pairing.accessToken,
-        config: { postgres_changes: [{ event: "*", schema: "public", table: "companion_commands", filter: `device_id=eq.${pairing.deviceId}` }] },
-      },
-    }));
-    heartbeat = setInterval(() => {
-      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ topic: "phoenix", event: "heartbeat", payload: {}, ref: String(Date.now()) }));
-    }, 25000);
-    void patchDevice("online");
-  });
-  socket.on("message", (raw) => {
-    try {
-      const message = JSON.parse(raw.toString());
-      const record = message.event === "postgres_changes" && message.payload?.data?.record;
-      if (record && ["INSERT", "UPDATE"].includes(message.payload.data.type)) void execute(record);
-    } catch {}
-  });
-  socket.on("close", () => {
-    clearInterval(heartbeat);
-    heartbeat = null;
-    socket = null;
-    void patchDevice("offline");
-    if (!stopping && pairing) reconnectTimer = setTimeout(connect, 5000);
-  });
-  socket.on("error", () => {});
+  void (async () => {
+    await refreshSession();
+    if (!pairing?.deviceId || stopping) return;
+    const endpoint = SUPABASE_URL.replace("https://", "wss://") + `/realtime/v1/websocket?apikey=${SUPABASE_KEY}&vsn=1.0.0`;
+    socket = new WebSocket(endpoint);
+    socket.on("open", () => {
+      socket.send(JSON.stringify({
+        topic: `realtime:companion-${pairing.deviceId}`,
+        event: "phx_join",
+        ref: "1",
+        payload: {
+          access_token: pairing.accessToken,
+          config: { postgres_changes: [{ event: "*", schema: "public", table: "companion_commands", filter: `device_id=eq.${pairing.deviceId}` }] },
+        },
+      }));
+      heartbeat = setInterval(() => {
+        if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ topic: "phoenix", event: "heartbeat", payload: {}, ref: String(Date.now()) }));
+      }, 25000);
+      void patchDevice("online");
+    });
+    socket.on("message", (raw) => {
+      try {
+        const message = JSON.parse(raw.toString());
+        const record = message.event === "postgres_changes" && message.payload?.data?.record;
+        if (record && ["INSERT", "UPDATE"].includes(message.payload.data.type)) void execute(record);
+      } catch {}
+    });
+    socket.on("close", () => {
+      clearInterval(heartbeat);
+      heartbeat = null;
+      socket = null;
+      void patchDevice("offline");
+      if (!stopping && pairing) reconnectTimer = setTimeout(connect, 5000);
+    });
+    socket.on("error", () => {});
+  })();
 }
 ipcMain.handle("abanoubai:pair", async (_event, data) => {
   if (!data?.deviceId || !data?.accessToken || !data?.refreshToken || !data?.userId) throw new Error("بيانات الربط غير مكتملة");
