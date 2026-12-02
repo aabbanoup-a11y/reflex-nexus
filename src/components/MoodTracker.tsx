@@ -13,22 +13,15 @@ export function MoodTracker() {
 
   const load = async () => {
     const { data, error } = await supabase
-      .from("companion_events")
-      .select("id,event_type,message,created_at,metadata")
-      .eq("event_type", "mood_checkin")
+      .from("mood_checkins")
+      .select("id,mood,note,created_at")
       .order("created_at", { ascending: false })
       .limit(14);
     if (error) {
       toast.error("تعذر تحميل سجل المزاج");
       return;
     }
-    setRows((data ?? []).map((event) => {
-      const metadata = event.metadata && typeof event.metadata === "object" && !Array.isArray(event.metadata)
-        ? event.metadata
-        : {};
-      const value = typeof metadata.mood === "number" ? metadata.mood : 3;
-      return { id: event.id, mood: Math.min(5, Math.max(1, value)), note: event.message, created_at: event.created_at };
-    }));
+    setRows(data ?? []);
   };
 
   useEffect(() => {
@@ -41,12 +34,10 @@ export function MoodTracker() {
       toast.error("سجّل دخول الأول");
       return;
     }
-    const { error } = await supabase.from("companion_events").insert({
+    const { error } = await supabase.from("mood_checkins").insert({
       user_id: auth.user.id,
-      device_id: "web",
-      event_type: "mood_checkin",
-      message: note.trim() || null,
-      metadata: { mood },
+      mood,
+      note: note.trim() || null,
     });
     if (error) {
       toast.error(error.message);
