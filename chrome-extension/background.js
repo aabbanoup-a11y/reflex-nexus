@@ -145,6 +145,11 @@ chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
 });
 chrome.runtime.onMessage.addListener((msg, _s, reply) => {
   (async () => {
+    if (msg?.type === "autoPair" && msg.session?.access_token && msg.deviceId) {
+      await chrome.storage.local.set({ session: msg.session, deviceId: msg.deviceId, enabled: true });
+      await connect();
+    }
+    if (msg?.type === "signedOut") await disconnect();
     if (msg?.type === "stop") await disconnect();
     if (msg?.type === "start") { await chrome.storage.local.set({ enabled: true }); await connect(); }
     reply(await get().then((x) => ({ enabled: x.enabled, paired: !!x.deviceId })));
