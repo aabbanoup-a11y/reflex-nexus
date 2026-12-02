@@ -130,9 +130,10 @@ function RootComponent() {
   // authenticated workspace is opened. The extension never receives a token
   // until this app confirms the current Supabase session.
   useEffect(() => {
-    const postSessionToExtension = async () => {
-      const { data } = await supabase.auth.getSession();
-      const session = data.session;
+    const postSessionToExtension = async (sessionOverride?: any) => {
+      const session = sessionOverride === undefined
+        ? (await supabase.auth.getSession()).data.session
+        : sessionOverride;
       if (!session) {
         window.postMessage({ source: "abanoubai-web", type: "ABANOUPAI_SESSION", session: null }, window.location.origin);
         return;
@@ -173,9 +174,9 @@ function RootComponent() {
       }
     };
     window.addEventListener("message", onMessage);
-    const { data: auth } = supabase.auth.onAuthStateChange((event) => {
+    const { data: auth } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "SIGNED_OUT") {
-        void postSessionToExtension();
+        void postSessionToExtension(session);
       }
     });
     return () => {
