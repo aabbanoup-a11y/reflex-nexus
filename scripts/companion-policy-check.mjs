@@ -11,7 +11,7 @@ const android = fs.readFileSync("android-companion/app/src/main/java/com/abanoub
 assert.match(companion, /const requiresApproval = supervisedKinds\.has\(kind\)/);
 assert.match(companion, /requires_approval: requiresApproval/);
 assert.match(runtime, /const approvalRequired = sensitive\.has\(kind\)/);
-assert.match(runtime, /requires_approval: approvalRequired, status: approvalRequired \? "queued" : "approved"/);
+assert.match(runtime, /requires_approval: approvalRequired,\\s*status: approvalRequired \\? "queued" : "approved"/);
 assert.match(companion, /status: requiresApproval \? "queued" : "approved"/);
 assert.match(network, /type_text_submit/);
 assert.match(network, /searchIntent/);
