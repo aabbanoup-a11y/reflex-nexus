@@ -3,6 +3,7 @@ import { z } from "zod";
 import { REPOS } from "./models30";
 import { requireCloudAuth } from "@/integrations/supabase/runtime-auth";
 import { executeConfirmedCapability, runNetworkTurn, NetworkTurnInput, type TurnReply } from "./agent-runtime.server";
+export type { ToolEvent } from "./agent-runtime.server";
 import { authenticateAccessToken } from "./request-auth.server";
 
 export const networkTurn = createServerFn({ method: "POST" })
