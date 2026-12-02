@@ -11,10 +11,9 @@ describe("scheduled job rules", () => {
     expect(() => validateCron("every day")).toThrow("5 خانات");
   });
 
-  it("computes the next daily run", () => {
-    const result = nextRun("0 9 * * *", new Date("2026-12-01T08:00:00Z"));
-    expect(result.getHours()).toBe(9);
-    expect(result.getMinutes()).toBe(0);
+  it("computes the next daily run in an explicit timezone", () => {
+    const result = nextRun("0 9 * * *", new Date("2026-12-01T08:00:00Z"), "UTC");
+    expect(result.toISOString()).toBe("2026-12-01T09:00:00.000Z");
   });
 
   it("forces new jobs to the authenticated owner", () => {
