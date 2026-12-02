@@ -125,6 +125,18 @@ async function connect() {
   ws.onclose = () => { ws = null; clearInterval(hb); };
 }
 
+async function pairSession(deviceId, session) {
+  // A refreshed access token must be used for the Realtime join as well.
+  if (ws) {
+    ws.onclose = null;
+    ws.close();
+    ws = null;
+  }
+  clearInterval(hb);
+  await chrome.storage.local.set({ session, deviceId, enabled: true });
+  await connect();
+}
+
 async function disconnect() {
   const { deviceId } = await get();
   await chrome.storage.local.set({ enabled: false });
@@ -135,8 +147,7 @@ async function disconnect() {
 chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
   (async () => {
     if (msg?.type === "pair" && msg.session && msg.deviceId) {
-      await chrome.storage.local.set({ session: msg.session, deviceId: msg.deviceId, enabled: true });
-      await connect(); reply({ ok: true });
+      await pairSession(msg.deviceId, msg.session); reply({ ok: true });
     } else if (msg?.type === "ping") {
       const { deviceId, enabled } = await get(); reply({ ok: true, deviceId, enabled });
     } else reply({ ok: false });
@@ -146,8 +157,7 @@ chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
 chrome.runtime.onMessage.addListener((msg, _s, reply) => {
   (async () => {
     if (msg?.type === "autoPair" && msg.session?.access_token && msg.deviceId) {
-      await chrome.storage.local.set({ session: msg.session, deviceId: msg.deviceId, enabled: true });
-      await connect();
+      await pairSession(msg.deviceId, msg.session);
     }
     if (msg?.type === "signedOut") await disconnect();
     if (msg?.type === "stop") await disconnect();
