@@ -17,6 +17,16 @@ import { supabase } from "@/integrations/supabase/runtime-client";
 import { useAndroidAutoPair } from "@/components/DeviceLink";
 import { ChatSidebar } from "@/components/ChatSidebar";
 
+declare global {
+  interface Window {
+    AbanoubAIWindows?: {
+      pair(data: { deviceId: string; accessToken: string; refreshToken: string; userId: string }): Promise<{ paired: boolean }>;
+      stop(): Promise<{ paired: boolean }>;
+      status(): Promise<{ paired: boolean; deviceId: string | null }>;
+    };
+  }
+}
+
 function NotFoundComponent() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -125,6 +135,49 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const router = useRouter();
   useAndroidAutoPair();
+
+  // Windows desktop client registers itself against the same account and
+  // hands its session to the isolated Electron preload bridge.
+  useEffect(() => {
+    const desktop = window.AbanoubAIWindows;
+    if (!desktop?.pair) return;
+    const pairDesktop = async (session: any) => {
+      if (!session) {
+        await desktop.stop().catch(() => undefined);
+        return;
+      }
+      const storageKey = `abanoubai.windows.device-id:${session.user.id}`;
+      let deviceId = localStorage.getItem(storageKey) || "";
+      if (!deviceId) {
+        deviceId = crypto.randomUUID();
+        localStorage.setItem(storageKey, deviceId);
+      }
+      const { error } = await supabase.from("companion_devices").upsert({
+        id: deviceId,
+        user_id: session.user.id,
+        device_name: "Windows PC — AbanoubAI Desktop",
+        platform: "windows",
+        status: "online",
+        last_seen_at: new Date().toISOString(),
+      }, { onConflict: "id" });
+      if (error) {
+        console.error("AbanoubAI Windows pairing failed", error.message);
+        return;
+      }
+      await desktop.pair({
+        deviceId,
+        accessToken: session.access_token,
+        refreshToken: session.refresh_token,
+        userId: session.user.id,
+      });
+    };
+    void supabase.auth.getSession().then(({ data }) => pairDesktop(data.session));
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") void pairDesktop(session);
+      if (event === "SIGNED_OUT") void pairDesktop(null);
+    });
+    return () => data.subscription.unsubscribe();
+  }, []);
 
   // Automatically pair the installed AbanoubAI Chrome extension when this
   // authenticated workspace is opened. The extension never receives a token
