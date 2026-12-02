@@ -25,6 +25,14 @@ export const Route = createFileRoute("/network")({
 type AttachmentView = { name: string; type: string; size: number };
 type Entry = { id: string; who: string; text: string; tools?: ToolEvent[]; err?: boolean; attachments?: AttachmentView[] };
 type PhoneDevice = { id: string; device_name: string; status: string; last_seen_at: string | null };
+
+function readableNetworkError(error: unknown) {
+  const message = error instanceof Error ? error.message : "حصل خطأ غير متوقع";
+  if (/unauthorized|\\b401\\b/i.test(message)) {
+    return "انتهت جلسة تسجيل الدخول أو لم تعد صالحة. سجّل الدخول مرة أخرى ثم أعد المحاولة.";
+  }
+  return message;
+}
 const KEY = "network-thread-v1";
 type SpeechCtor = new () => { lang: string; continuous: boolean; interimResults: boolean; onresult: ((e: any) => void) | null; onend: (() => void) | null; start: () => void; stop: () => void };
 declare global { interface Window { SpeechRecognition?: SpeechCtor; webkitSpeechRecognition?: SpeechCtor; AbanoubAI?: { savePairing?: (deviceId: string, accessToken: string) => void; startVoiceRecognition?: () => void; stopVoiceRecognition?: () => void }; __abanoupaiVoiceResult?: (text: string) => void; __abanoupaiVoiceError?: (text: string) => void } }
@@ -121,7 +129,7 @@ export function Network() {
             const r = await turn({ data: { model: m, mode: "opinion", thread: ref.current.map((e) => ({ who: e.who === "me" ? "me" : netLabel(e.who), text: e.text.slice(0, 6000) })) } });
             opinions.push(`${netLabel(m)}: ${r.text}`);
           }
-        } catch (e) { opinions.push(`${netLabel(m)}: تعذر الرأي (${(e as Error).message})`); }
+        } catch (e) { opinions.push(`${netLabel(m)}: تعذر الرأي (${readableNetworkError(e)})`); }
       }
       setBusy("تجميع الآراء وتنفيذ المطلوب مرة واحدة");
       try {
@@ -135,7 +143,7 @@ export function Network() {
           tools = execution.tools;
         }
         push({ id: crypto.randomUUID(), who: "الفريق الموحد", text: unified, tools });
-      } catch (e) { push({ id: crypto.randomUUID(), who: MANAGER_ID, text: (e as Error).message, err: true }); }
+      } catch (e) { push({ id: crypto.randomUUID(), who: MANAGER_ID, text: readableNetworkError(e), err: true }); }
       setBusy("");
       return;
     }
@@ -152,7 +160,7 @@ export function Network() {
         const r = await turn({ data: { model: m, mode: "execute", thread: ref.current.map((e) => ({ who: e.who === "me" ? "me" : netLabel(e.who), text: e.text + (e.tools?.length ? "\n" + e.tools.map((t) => `${t.tool}: ${t.text.slice(0, 1500)}`).join("\n") : "") })) } });
         push({ id: crypto.randomUUID(), who: m, text: r.usedModel !== m ? `${r.text}\n(اتحوّل لـ ${netLabel(r.usedModel)} عشان الأصلي فشل)` : r.text, tools: r.tools });
       } catch (e) {
-        push({ id: crypto.randomUUID(), who: m, text: (e as Error).message, err: true });
+        push({ id: crypto.randomUUID(), who: m, text: readableNetworkError(e), err: true });
       }
     }
     setBusy("");
@@ -179,7 +187,7 @@ export function Network() {
       const r = await askWithFiles({ data: { system: "إنت AbanoupAi محلل ملفات ومساعد مذاكرة. افهم الصور والفيديوهات والمستندات، رد بالعربية المصرية، ولو الملف متعلق بالثانوية العامة اشرحه كمدرس متخصص مع أمثلة وأسئلة مراجعة.", messages: [...history, { role: "user", content: t }], model: "openai/chat-latest", fallbacks: ["google/gemini-3.8-flash", "anthropic/claude-sonnet-5"], attachments: uploaded, memories: [] } });
       push({ id: crypto.randomUUID(), who: r.model, text: r.text });
     } catch (e) {
-      push({ id: crypto.randomUUID(), who: MANAGER_ID, text: (e as Error).message, err: true });
+      push({ id: crypto.randomUUID(), who: MANAGER_ID, text: readableNetworkError(e), err: true });
     } finally { setBusy(""); }
   }
 
@@ -304,7 +312,7 @@ export function Network() {
             إرفاق صورة/فيديو/مستند
             <input type="file" multiple className="hidden" accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.md,.json" onChange={(e) => setPendingFiles((old) => [...old, ...Array.from(e.target.files ?? [])])} />
           </label>
-          <Button onClick={send} disabled={!!busy || picked.length === 0 || uid !== undefined && !uid}>ابعت ({picked.length})</Button>
+          <Button onClick={send} disabled={!!busy || picked.length === 0 || !uid}>ابعت ({picked.length})</Button>
           <Button variant={voiceOn ? "destructive" : "outline"} onClick={toggleVoice}>{voiceOn ? "إيقاف استدعاء AbanoupAi" : "استدعاء AbanoupAi صوتيًا"}</Button>
           {busy && <Button variant="destructive" onClick={() => (stop.current = true)}>إيقاف</Button>}
         </div>
