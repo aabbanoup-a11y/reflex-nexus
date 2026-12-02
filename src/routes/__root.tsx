@@ -137,10 +137,10 @@ function RootComponent() {
         window.postMessage({ source: "abanoubai-web", type: "ABANOUPAI_SESSION", session: null }, window.location.origin);
         return;
       }
-      let deviceId = localStorage.getItem("abanoubai.chrome.device-id") || "";
+      let deviceId = localStorage.getItem(`abanoubai.chrome.device-id:${session.user.id}`) || "";
       if (!deviceId) {
         deviceId = crypto.randomUUID();
-        localStorage.setItem("abanoubai.chrome.device-id", deviceId);
+        localStorage.setItem(`abanoubai.chrome.device-id:${session.user.id}`, deviceId);
       }
       const { error } = await supabase.from("companion_devices").upsert({
         id: deviceId,
