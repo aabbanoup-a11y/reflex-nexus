@@ -1,3 +1,4 @@
+/// <reference types="bun" />
 import { describe, expect, it } from "bun:test";
 import { z } from "zod";
 import {
@@ -57,7 +58,7 @@ describe("central capability registry", () => {
 describe("capability execution loop", () => {
   it("runs plan, validate, execute, observe, verify and report on success", async () => {
     registerTestCapability();
-    const result = await executeCapability("test.echo", { value: "تم" }, {});
+    const result = await executeCapability("test.echo", { value: "تم" }, { userId: "user-a" });
     expect(result.status).toBe("succeeded");
     expect(result.output).toBe("تم");
     expect(result.stages.map((item) => item.name)).toEqual(["plan", "validate", "execute", "observe", "verify", "report"]);
@@ -66,7 +67,7 @@ describe("capability execution loop", () => {
 
   it("rejects invalid input before invoking the handler", async () => {
     registerTestCapability();
-    const result = await executeCapability("test.echo", { value: "" }, {});
+    const result = await executeCapability("test.echo", { value: "" }, { userId: "user-a" });
     expect(result.status).toBe("failed");
     expect(result.stages.find((item) => item.name === "validate")?.status).toBe("failed");
     expect(result.stages.some((item) => item.name === "execute")).toBe(false);
@@ -79,7 +80,7 @@ describe("capability execution loop", () => {
       handler: async () => ({ output: "أُرسل فقط", verified: false, verification: "لا يوجد تأكيد" }),
       permissions: [], risk: "safe", version: "1.0.0", tests: [{ id: "unverified", description: "يفشل" }],
     });
-    const result = await executeCapability("test.unverified", {}, {});
+    const result = await executeCapability("test.unverified", {}, { userId: "user-a" });
     expect(result.status).toBe("failed");
     expect(result.stages.find((item) => item.name === "verify")?.status).toBe("failed");
   });
@@ -91,22 +92,44 @@ describe("capability execution loop", () => {
       handler: async () => { throw new Error("فشل مؤكد"); },
       permissions: [], risk: "safe", version: "1.0.0", tests: [{ id: "failure", description: "يفشل" }],
     });
-    const result = await executeCapability("test.failure", {}, {});
+    const result = await executeCapability("test.failure", {}, { userId: "user-a" });
     expect(result.status).toBe("failed");
     expect(result.output).toBe("فشل مؤكد");
   });
 
   it("reports a missing tool as unsupported", async () => {
-    const result = await executeCapability("missing.tool", {}, {});
+    const result = await executeCapability("missing.tool", {}, { userId: "user-a" });
     expect(result.status).toBe("unsupported");
     expect(result.output).toContain("لا توجد أداة");
+  });
+
+  it("requires an authenticated user before invoking a safe handler", async () => {
+    registerTestCapability();
+    const result = await executeCapability("test.echo", { value: "سر" }, {});
+    expect(result.status).toBe("failed");
+    expect(result.output).toContain("مصادق");
+  });
+
+  it("blocks sensitive handlers until the user explicitly approves that capability", async () => {
+    defineCapability({
+      id: "test.sensitive", kind: "tool", description: "عملية حساسة للاختبار",
+      inputSchema: z.object({}).strict(), inputJsonSchema: { type: "object" },
+      handler: async () => successfulObservation,
+      permissions: ["authenticated"], risk: "sensitive", version: "1.0.0",
+      tests: [{ id: "sensitive.approval", description: "تتطلب موافقة" }],
+    });
+    const blocked = await executeCapability("test.sensitive", {}, { userId: "user-a" });
+    expect(blocked.status).toBe("failed");
+    expect(blocked.output).toContain("موافقة");
+    const approved = await executeCapability("test.sensitive", {}, { userId: "user-a", approvedCapabilities: ["test.sensitive"] });
+    expect(approved.status).toBe("succeeded");
   });
 
   it("parses only the unified advertised tag and executes its real registry entry", async () => {
     registerTestCapability();
     const calls = parseCapabilityCalls('[[CAPABILITY:test.echo|{"value":"موثق"}]]');
     expect(calls).toHaveLength(1);
-    const result = await executeCapabilityText('[[CAPABILITY:test.echo|{"value":"موثق"}]]', {});
+    const result = await executeCapabilityText('[[CAPABILITY:test.echo|{"value":"موثق"}]]', { userId: "user-a" });
     expect(result.executions[0]?.status).toBe("succeeded");
     expect(result.clean).not.toContain("CAPABILITY");
   });

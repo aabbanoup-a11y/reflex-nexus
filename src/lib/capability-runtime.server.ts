@@ -16,6 +16,7 @@ export type CapabilityContext = {
   userId: string;
   accessToken: string;
   actor: string;
+  approvedCapabilities?: string[];
   modelCall: (id: string, system: string, messages: { role: "user" | "assistant"; content: string }[]) => Promise<string>;
 };
 
@@ -115,7 +116,7 @@ capability({
   id: "tool.draft",
   description: "ينشئ مسودة أداة معزولة مع اختبارات مطلوبة؛ لا يسجل handler ولا يفعّلها.",
   inputSchema: z.object({ id: z.string().min(3).max(80), kind: z.enum(["tool", "command", "skill", "workflow"]).default("tool"), description: z.string().min(5).max(1000), inputSchema: z.record(z.string(), z.unknown()).optional() }),
-  risk: "sensitive",
+  risk: "safe",
   handler: async (input, context) => {
     const draft = createCapabilityDraft({ id: input.id, kind: input.kind, description: input.description, ...(input.inputSchema ? { inputSchema: input.inputSchema } : {}) });
     const { data, error } = await context.supabase.from("agent_workspace_actions").insert({

@@ -1,3 +1,4 @@
+/// <reference types="bun" />
 import { describe, expect, it } from "bun:test";
 import { nextRun, ownedScheduledJob, scheduleJob, scopeScheduledJobQuery, validateCron } from "./scheduler";
 

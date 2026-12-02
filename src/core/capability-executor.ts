@@ -30,7 +30,14 @@ export async function executeCapability(id: string, rawInput: unknown, context: 
   if (!parsed.success) {
     return failure(id, "failed", "مدخلات الأداة غير صالحة", [...stages, stage("validate", "failed", parsed.error.issues.map((issue) => issue.message).join("؛ ").slice(0, 500))]);
   }
-  stages.push(stage("validate", "completed", "المدخلات والصلاحيات المعلنة صالحة"));
+  const executionContext = (context ?? {}) as { userId?: string; approvedCapabilities?: string[] };
+  if (!executionContext.userId) {
+    return failure(id, "failed", "مطلوب حساب مصادق عليه لتنفيذ القدرة", [...stages, stage("validate", "failed", "لا توجد هوية مستخدم")]);
+  }
+  if (capability.risk !== "safe" && !executionContext.approvedCapabilities?.includes(id)) {
+    return failure(id, "failed", `القدرة ${id} تحتاج موافقة صريحة من المستخدم قبل التنفيذ`, [...stages, stage("validate", "failed", "الموافقة مطلوبة")]);
+  }
+  stages.push(stage("validate", "completed", "المدخلات والهوية والصلاحيات والموافقة المطلوبة صالحة"));
 
   let observation: CapabilityObservation;
   try {
