@@ -13,21 +13,6 @@ type LocalAIStatus = {
   lastError: string | null;
 };
 
-declare global {
-  interface Window {
-    AbanoubAIWindows?: {
-      localAI?: {
-        selectRuntime: () => Promise<LocalAIStatus>;
-        selectModel: () => Promise<LocalAIStatus>;
-        status: () => Promise<LocalAIStatus>;
-        start: () => Promise<LocalAIStatus>;
-        stop: () => Promise<LocalAIStatus>;
-        chat: (messages: { role: "system" | "user" | "assistant"; content: string }[]) => Promise<{ content: string; model: string; local: boolean }>;
-      };
-    };
-  }
-}
-
 const emptyStatus: LocalAIStatus = {
   configured: false,
   runtimeSelected: false,
