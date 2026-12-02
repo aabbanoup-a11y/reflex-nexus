@@ -45,7 +45,7 @@ const navGroups: NavGroup[] = [
   {
     label: "المعرفة والمساحات",
     items: [
-      { label: "الذاكرة", icon: Brain, to: "/_authenticated/memory" },
+      { label: "الذاكرة", icon: Brain, to: "/memory" },
       { label: "المشروعات", icon: Folder, to: "/projects" },
       { label: "المكتبة", icon: BookOpen, to: "/library" },
       { label: "الصور والمخرجات", icon: Image, to: "/images" },
@@ -54,7 +54,7 @@ const navGroups: NavGroup[] = [
   {
     label: "الأجهزة والتكاملات",
     items: [
-      { label: "أجهزة متصلة", icon: Smartphone, to: "/_authenticated/companion" },
+      { label: "أجهزة متصلة", icon: Smartphone, to: "/companion" },
       { label: "المتصفح السحابي", icon: Laptop, to: "/remote" },
       { label: "التكاملات", icon: Plug, to: "/plugins" },
     ],
