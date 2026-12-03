@@ -110,7 +110,14 @@ function AssistantPage() {
   }, [user, getMem]);
 
   const push = (k: string, msg: Msg) => setThreads((t) => ({ ...t, [k]: [...(t[k] ?? []), msg] }));
-  const modelFor = (a: { model: string }) => (model === "auto" ? a.model : model);
+  const modelFor = (a: { model: string }) => {
+    if (model !== "auto") return model;
+    // Local-first: prefer the installed Windows runtime or browser WebGPU model.
+    if (windowsLocalAI || (typeof navigator !== "undefined" && "gpu" in navigator)) {
+      return MODELS.find((option) => option.id.includes("Qwen2.5-1.5B"))?.id ?? a.model;
+    }
+    return a.model;
+  };
   const scroll = () => requestAnimationFrame(() => endRef.current?.scrollIntoView({ behavior: "smooth" }));
 
   const upload = async (files: FileList | null) => {
@@ -177,6 +184,23 @@ function AssistantPage() {
       return reply;
     } catch (err) {
       const msg = err instanceof Error ? err.message : "حصل خطأ";
+      if (isLocal(m)) {
+        // Cloud is a fallback only when the local runtime is unavailable or fails.
+        try {
+          const cloudModel = a.model;
+          const cloudReply = await ask({
+            data: { system: a.system, model: cloudModel, fallbacks: chainFor(cloudModel), messages: msgs, attachments: atts.map(({ path, mime, name }) => ({ path, mime, name })), memories },
+          });
+          if (cloudReply.crisis) { setCrisis(true); return null; }
+          if (publish) push(thread, { role: "assistant", content: cloudReply.text, author: `${a.emoji} ${a.name}`, model: cloudReply.model });
+          void logRun({ agent_kind: thread === "team" ? "team" : "assistant", agent_key: a.key, agent_name: a.name, model: cloudReply.model, prompt, reply: cloudReply.text, status: "done" });
+          scroll();
+          return { ...cloudReply, switched: true };
+        } catch (cloudError) {
+          const cloudMessage = cloudError instanceof Error ? cloudError.message : String(cloudError);
+          localStorage.setItem("abanoupai:pending", JSON.stringify({ prompt, assistant: a.key, createdAt: new Date().toISOString(), localError: msg, cloudError: cloudMessage }));
+        }
+      }
       if (!isLocal(m)) {
         try {
           const localId = MODELS.find((option) => option.id.includes("Qwen2.5-1.5B"))?.id;
