@@ -3,6 +3,7 @@
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
+const crypto = require("node:crypto");
 
 const HOST = "127.0.0.1";
 const PORT = 12345;
@@ -16,6 +17,7 @@ function readSettings(file) {
     return {
       runtimePath: typeof value.runtimePath === "string" ? value.runtimePath : "",
       modelPath: typeof value.modelPath === "string" ? value.modelPath : "",
+      apiKey: typeof value.apiKey === "string" ? value.apiKey : crypto.randomBytes(32).toString("hex"),
     };
   } catch {
     return { runtimePath: "", modelPath: "" };
@@ -26,7 +28,7 @@ function registerLocalAI({ app, ipcMain, dialog, trustedOrigin }) {
   const assertTrustedSender = (event) => {
     let origin = "";
     try { origin = new URL(event.senderFrame?.url || "").origin; } catch { /* reject below */ }
-    if (!trustedOrigin || origin !== trustedOrigin) {
+    if (!trustedOrigin || origin !== trustedOrigin || event.senderFrame !== event.sender.mainFrame) {
       throw new Error("مصدر طلب إعداد النموذج المحلي غير موثوق.");
     }
   };
@@ -93,6 +95,7 @@ function registerLocalAI({ app, ipcMain, dialog, trustedOrigin }) {
       "--model", settings.modelPath,
       "--host", HOST,
       "--port", String(PORT),
+      "--api-key", settings.apiKey,
       "--ctx-size", "2048",
       "--threads", "2",
       "--parallel", "1",
@@ -114,7 +117,20 @@ function registerLocalAI({ app, ipcMain, dialog, trustedOrigin }) {
       else if (signal) lastError = "توقف المحرك المحلي (" + signal + ").";
       processHandle = null;
     });
-    return status();
+    // Wait until llama-server is actually accepting requests; spawn() alone is not readiness.
+    const deadline = Date.now() + 90000;
+    while (Date.now() < deadline && running()) {
+      try {
+        const response = await fetch("http://" + HOST + ":" + PORT + "/health", {
+          headers: { Authorization: "Bearer " + settings.apiKey },
+          signal: AbortSignal.timeout(1500),
+        });
+        if (response.ok) return status();
+      } catch { /* server is still loading the model */ }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    if (!running()) throw new Error(lastError || "محرك النموذج المحلي توقف أثناء بدء التشغيل.");
+    throw new Error("لم يصبح النموذج المحلي جاهزًا خلال 90 ثانية. جرّب تشغيله مرة أخرى.");
   });
 
   ipcMain.handle("abanoubai:local-ai:stop", async (event) => {
@@ -144,7 +160,7 @@ function registerLocalAI({ app, ipcMain, dialog, trustedOrigin }) {
     try {
       const response = await fetch(BASE_URL + "/chat/completions", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + settings.apiKey },
         body: JSON.stringify({
           model: "qwen2.5-1.5b-instruct",
           messages: safeMessages,
