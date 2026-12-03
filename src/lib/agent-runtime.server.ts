@@ -6,6 +6,7 @@ import { executeCapability, executeCapabilityText, type CapabilityExecution } fr
 import type { CapabilityContext } from "./capability-runtime.server";
 
 export const NetworkTurnInput = z.object({
+  accessToken: z.string().min(20).max(4096),
   model: z.string().min(1).max(160),
   thread: z.array(z.object({ who: z.string().max(160), text: z.string().max(20000) })).max(200),
   mode: z.enum(["execute", "opinion"]).default("execute"),

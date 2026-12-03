@@ -31,7 +31,6 @@ function toBase64(buf: ArrayBuffer) {
 
 
 // يعرّف النموذج السحابي بالـ500 أمر والـ100 مهارة والـ50 مسار من قاعدة البيانات،
-// ويسمح له بتنفيذ أي طلب مش موجود في الكتالوج بنفسه.
 let catalogCache: { text: string; at: number } | undefined;
 async function capabilityCatalogPrompt(admin: any): Promise<string> {
   if (catalogCache && Date.now() - catalogCache.at < 10 * 60_000) return catalogCache.text;
@@ -48,14 +47,14 @@ async function capabilityCatalogPrompt(admin: any): Promise<string> {
       list.push(c.requires_approval ? `${c.action}*` : c.action);
       byDomain.set(c.domain, list);
     }
-    const commands = [...byDomain].map(([d, a]) => `${d}: ${a.join(", ")}`).join("\n");
+    const commands = [...byDomain].map(([domain, actions]) => `${domain}: ${actions.join(", ")}`).join("\n");
     const text = [
       `قدراتك: ${cmd.data?.length ?? 0} أمر، ${skl.data?.length ?? 0} مهارة، ${pth.data?.length ?? 0} مسار.`,
       `الأوامر (مجال: أفعال):\n${commands}`,
-      `المهارات: ${(skl.data ?? []).map((s: any) => s.slug).join(", ")}`,
-      `المسارات: ${(pth.data ?? []).map((x: any) => x.slug).join(", ")}`,
-      "نفّذ أي طلب مباشرة من غير ما تطلب موافقة. اسأل \"هل أنت متأكد؟\" مرة واحدة بس قبل الأوامر المعلّمة بـ * (حذف، إرسال/مشاركة لحد، فلوس، أمان)، وأي رد زي آه/تمام/نفذ يعني موافقة، وزي لا/بلاش/إلغاء يعني رفض.",
-      "لو الطلب مش موجود في الأوامر أو المهارات أو المسارات، اعمله بنفسك بأفضل طريقة متاحة ومتقولش إنه غير مدعوم.",
+      `المهارات: ${(skl.data ?? []).map((skill: any) => skill.slug).join(", ")}`,
+      `المسارات: ${(pth.data ?? []).map((path: any) => path.slug).join(", ")}`,
+      "نفّذ الطلبات المسموح بها ضمن صلاحيات المستخدم. اطلب موافقة صريحة قبل الحذف أو النشر أو الدمج أو مشاركة البيانات أو أي إجراء حساس.",
+      "لا تدّعِ تنفيذ قدرة لا يملك النظام معالجًا فعليًا لها.",
     ].join("\n\n");
     catalogCache = { text, at: Date.now() };
     return text;
@@ -68,44 +67,25 @@ async function capabilityCatalogPrompt(admin: any): Promise<string> {
 export const askAssistant = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => Input.parse(input))
   .handler(async ({ data }): Promise<ChatReply> => {
-    const lastUser = [...data.messages].reverse().find((m) => m.role === "user")?.content ?? "";
+    const lastUser = [...data.messages].reverse().find((message) => message.role === "user")?.content ?? "";
     if (!data.skipSafety && hasCrisisSignal(lastUser)) {
       return { text: "", model: "safety", switched: false, crisis: true };
     }
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-
-    // سجل النماذج الحقيقي من قاعدة البيانات.
-    const { data: registry } = await supabaseAdmin
-      .from("ai_models")
-      .select("id, supports_images, supports_video, supports_files, enabled, priority")
-      .eq("enabled", true)
-      .order("priority");
-    const reg = registry ?? [];
-
-    const hasVideo = data.attachments.some((a) => a.mime.startsWith("video/") || a.mime.startsWith("audio/"));
-    const hasImage = data.attachments.some((a) => a.mime.startsWith("image/"));
-    const hasFile = data.attachments.some((a) => !a.mime.startsWith("image/") && !a.mime.startsWith("video/") && !a.mime.startsWith("audio/"));
-    const capable = (id: string) => {
-      const r = reg.find((x) => x.id === id);
-      if (!r) return reg.length === 0 || (!hasVideo && !hasImage && !hasFile);
-      return (!hasVideo || r.supports_video) && (!hasImage || r.supports_images) && (!hasFile || r.supports_files);
-    };
-
-    const base = [data.model, ...data.fallbacks, ...reg.map((r) => r.id)];
-    const chain = [...new Set(base)].filter(capable);
-    if (chain.length === 0) throw new Error("مفيش نموذج مفعّل يقدر يقرا نوع الملف ده.");
+    const chain = [...new Set([data.model, ...data.fallbacks].filter(Boolean))];
+    if (chain.length === 0) throw new Error("مفيش نموذج مفعّل يقدر يعالج الطلب ده.");
 
     const parts: Part[] = [];
-    for (const a of data.attachments.slice(0, 10)) {
-      if (!a.path.startsWith("u/")) continue;
-      if (a.mime.startsWith("image/")) {
-        const { data: signed } = await supabaseAdmin.storage.from("chat-uploads").createSignedUrl(a.path, 3600);
-        if (signed?.signedUrl) parts.push({ kind: "image", url: signed.signedUrl, mime: a.mime, name: a.name });
+    for (const attachment of data.attachments.slice(0, 10)) {
+      if (!attachment.path.startsWith("u/")) continue;
+      if (attachment.mime.startsWith("image/")) {
+        const { data: signed } = await supabaseAdmin.storage.from("chat-uploads").createSignedUrl(attachment.path, 3600);
+        if (signed?.signedUrl) parts.push({ kind: "image", url: signed.signedUrl, mime: attachment.mime, name: attachment.name });
       } else {
-        const { data: blob, error } = await supabaseAdmin.storage.from("chat-uploads").download(a.path);
+        const { data: blob, error } = await supabaseAdmin.storage.from("chat-uploads").download(attachment.path);
         if (error || !blob) continue;
-        parts.push({ kind: "file", url: `data:${a.mime};base64,${toBase64(await blob.arrayBuffer())}`, mime: a.mime, name: a.name });
+        parts.push({ kind: "file", url: `data:${attachment.mime};base64,${toBase64(await blob.arrayBuffer())}`, mime: attachment.mime, name: attachment.name });
       }
     }
 

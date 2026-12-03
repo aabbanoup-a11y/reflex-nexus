@@ -18,6 +18,7 @@ import { Route as ChatRouteImport } from './routes/chat'
 import { Route as HistoryRouteImport } from './routes/history'
 import { Route as ImagesRouteImport } from './routes/images'
 import { Route as LibraryRouteImport } from './routes/library'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as NetworkRouteImport } from './routes/network'
 import { Route as PluginsRouteImport } from './routes/plugins'
 import { Route as ProjectsRouteImport } from './routes/projects'
@@ -71,6 +72,11 @@ const ImagesRoute = ImagesRouteImport.update({
 const LibraryRoute = LibraryRouteImport.update({
   id: '/library',
   path: '/library',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
 const NetworkRoute = NetworkRouteImport.update({
@@ -133,6 +139,7 @@ export interface FileRoutesByFullPath {
   '/history': typeof HistoryRoute
   '/images': typeof ImagesRoute
   '/library': typeof LibraryRoute
+  '/login': typeof LoginRoute
   '/network': typeof NetworkRoute
   '/plugins': typeof PluginsRoute
   '/projects': typeof ProjectsRoute
@@ -197,6 +204,7 @@ export interface FileRouteTypes {
     | '/history'
     | '/images'
     | '/library'
+    | '/login'
     | '/network'
     | '/plugins'
     | '/projects'
@@ -217,6 +225,7 @@ export interface FileRouteTypes {
     | '/history'
     | '/images'
     | '/library'
+    | '/login'
     | '/network'
     | '/plugins'
     | '/projects'
@@ -260,6 +269,7 @@ export interface RootRouteChildren {
   HistoryRoute: typeof HistoryRoute
   ImagesRoute: typeof ImagesRoute
   LibraryRoute: typeof LibraryRoute
+  LoginRoute: typeof LoginRoute
   NetworkRoute: typeof NetworkRoute
   PluginsRoute: typeof PluginsRoute
   ProjectsRoute: typeof ProjectsRoute
@@ -331,6 +341,13 @@ declare module '@tanstack/react-router' {
       path: '/library'
       fullPath: '/library'
       preLoaderRoute: typeof LibraryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/network': {
@@ -441,6 +458,7 @@ const rootRouteChildren: RootRouteChildren = {
   HistoryRoute: HistoryRoute,
   ImagesRoute: ImagesRoute,
   LibraryRoute: LibraryRoute,
+  LoginRoute: LoginRoute,
   NetworkRoute: NetworkRoute,
   PluginsRoute: PluginsRoute,
   ProjectsRoute: ProjectsRoute,

@@ -3,11 +3,16 @@ import { z } from "zod";
 import { REPOS } from "./models30";
 import { requireCloudAuth } from "@/integrations/supabase/runtime-auth";
 import { executeConfirmedCapability, runNetworkTurn, NetworkTurnInput, type TurnReply } from "./agent-runtime.server";
+export type { ToolEvent } from "./agent-runtime.server";
+import { authenticateAccessToken } from "./request-auth.server";
+import { integrationStatus } from "./network.server";
 
 export const networkTurn = createServerFn({ method: "POST" })
-  .middleware([requireCloudAuth])
   .inputValidator((input: unknown) => NetworkTurnInput.parse(input))
-  .handler(async ({ data, context }): Promise<TurnReply> => runNetworkTurn(data, context));
+  .handler(async ({ data }): Promise<TurnReply> => {
+    const context = await authenticateAccessToken(data.accessToken);
+    return runNetworkTurn(data, context);
+  });
 
 export const executeUserCapability = createServerFn({ method: "POST" })
   .middleware([requireCloudAuth])
@@ -50,3 +55,7 @@ export const mergeRepo = createServerFn({ method: "POST" })
     const n = await import("./network.server");
     return { url: await n.ghMerge(data.repo) };
   });
+
+export const getIntegrationStatus = createServerFn({ method: "GET" })
+  .middleware([requireCloudAuth])
+  .handler(async () => integrationStatus());

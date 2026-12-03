@@ -11,6 +11,28 @@ export async function runLocal(
   thread: { who: string; text: string }[],
   onProgress?: (msg: string) => void,
 ): Promise<string> {
+  if (typeof window !== "undefined" && window.AbanoubAIWindows?.localAI) {
+    const localAI = window.AbanoubAIWindows.localAI;
+    let state = await localAI.status();
+    if (!state.configured) {
+      throw new Error("إعداد النموذج المحلي غير مكتمل. اختر llama-server.exe وملف Qwen GGUF من لوحة المساعد أولاً.");
+    }
+    if (!state.running) {
+      // Start only after the user has explicitly selected both local files in Settings.
+      state = await localAI.start();
+      if (!state.running) throw new Error(state.lastError || "تعذر تشغيل النموذج المحلي.");
+    }
+    const messages = [
+      { role: "system" as const, content: system },
+      ...thread.slice(-12).map((message) => ({
+        role: (message.who === "me" ? "user" : "assistant") as "user" | "assistant",
+        content: message.who === "me" ? message.text : "[" + message.who + "] " + message.text,
+      })),
+    ];
+    const result = await localAI.chat(messages);
+    return result.content;
+  }
+
   if (!localSupported()) throw new Error("الجهاز ده مش بيدعم تشغيل النماذج أوفلاين (WebGPU). جرّب Chrome حديث.");
   const model = id.replace(/^local\//, "");
   let eng = engines.get(model);

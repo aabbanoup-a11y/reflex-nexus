@@ -19,6 +19,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { BreathingExercise } from "@/components/BreathingExercise";
 import { UnifiedWorkspaceNav } from "@/components/UnifiedWorkspaceNav";
+import { LocalAIControls } from "@/components/LocalAIControls";
 
 export const Route = createFileRoute("/assistant")({
   component: AssistantPage,
@@ -41,6 +42,7 @@ type Suggestion = { category: "preference" | "trait" | "goal" | "habit"; content
 function AssistantPage() {
   const [active, setActive] = useState<AssistantKey>("manager");
   const [model, setModel] = useState<string>("auto");
+  const [windowsLocalAI, setWindowsLocalAI] = useState(false);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -64,6 +66,10 @@ function AssistantPage() {
   // محادثة واحدة مشتركة بين كل المساعدين ومحفوظة على الجهاز.
   const key = "shared";
   const messages = threads[key] ?? [];
+
+  useEffect(() => {
+    setWindowsLocalAI(Boolean(window.AbanoubAIWindows?.localAI));
+  }, []);
 
   useEffect(() => {
     try {
@@ -104,7 +110,14 @@ function AssistantPage() {
   }, [user, getMem]);
 
   const push = (k: string, msg: Msg) => setThreads((t) => ({ ...t, [k]: [...(t[k] ?? []), msg] }));
-  const modelFor = (a: { model: string }) => (model === "auto" ? a.model : model);
+  const modelFor = (a: { model: string }) => {
+    if (model !== "auto") return model;
+    // Local-first: prefer the installed Windows runtime or browser WebGPU model.
+    if (windowsLocalAI || (typeof navigator !== "undefined" && "gpu" in navigator)) {
+      return MODELS.find((option) => option.id.includes("Qwen2.5-1.5B"))?.id ?? a.model;
+    }
+    return a.model;
+  };
   const scroll = () => requestAnimationFrame(() => endRef.current?.scrollIntoView({ behavior: "smooth" }));
 
   const upload = async (files: FileList | null) => {
@@ -171,9 +184,26 @@ function AssistantPage() {
       return reply;
     } catch (err) {
       const msg = err instanceof Error ? err.message : "حصل خطأ";
+      if (isLocal(m)) {
+        // Cloud is a fallback only when the local runtime is unavailable or fails.
+        try {
+          const cloudModel = a.model;
+          const cloudReply = await ask({
+            data: { system: a.system, model: cloudModel, fallbacks: chainFor(cloudModel), messages: msgs, attachments: atts.map(({ path, mime, name }) => ({ path, mime, name })), memories },
+          });
+          if (cloudReply.crisis) { setCrisis(true); return null; }
+          if (publish) push(thread, { role: "assistant", content: cloudReply.text, author: `${a.emoji} ${a.name}`, model: cloudReply.model });
+          void logRun({ agent_kind: thread === "team" ? "team" : "assistant", agent_key: a.key, agent_name: a.name, model: cloudReply.model, prompt, reply: cloudReply.text, status: "done" });
+          scroll();
+          return { ...cloudReply, switched: true };
+        } catch (cloudError) {
+          const cloudMessage = cloudError instanceof Error ? cloudError.message : String(cloudError);
+          localStorage.setItem("abanoupai:pending", JSON.stringify({ prompt, assistant: a.key, createdAt: new Date().toISOString(), localError: msg, cloudError: cloudMessage }));
+        }
+      }
       if (!isLocal(m)) {
         try {
-          const localId = MODELS.find((option) => option.id.startsWith("local/"))?.id;
+          const localId = MODELS.find((option) => option.id.includes("Qwen2.5-1.5B"))?.id;
           if (localId) {
             const localText = await (await import("@/lib/local-llm")).runLocal(localId, a.system, msgs.map((message) => ({ who: message.role === "user" ? "me" : a.name, text: message.content })), () => undefined);
             if (publish) push(thread, { role: "assistant", content: localText, author: `${a.emoji} ${a.name}`, model: localId });
@@ -295,10 +325,11 @@ function AssistantPage() {
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <Button size="sm" variant={model === "auto" ? "default" : "outline"} onClick={() => setModel("auto")}>تلقائي: نموذج لكل مساعد</Button>
-            {MODELS.map((m) => (
-              <Button key={m.id} size="sm" variant={model === m.id ? "default" : "outline"} onClick={() => setModel(m.id)} title={m.note}>{m.label}</Button>
+            {MODELS.filter((m) => !windowsLocalAI || !isLocal(m.id) || m.id.includes("Qwen2.5-1.5B")).map((m) => (
+              <Button key={m.id} size="sm" variant={model === m.id ? "default" : "outline"} onClick={() => setModel(m.id)} title={m.note}>{windowsLocalAI && isLocal(m.id) ? "Qwen 1.5B CPU (Windows)" : m.label}</Button>
             ))}
           </div>
+          <LocalAIControls />
           {memOn?.enabled && <p className="mt-2 text-xs text-muted-foreground">🧠 الذاكرة شغّالة ({memories.length})</p>}
         </div>
       </header>
