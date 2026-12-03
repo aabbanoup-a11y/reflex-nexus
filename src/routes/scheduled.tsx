@@ -12,6 +12,7 @@ import {
   listScheduledJobs,
   toggleScheduledJob,
   updateScheduledJob,
+  runScheduledJobNow,
 } from "@/lib/scheduler.functions";
 
 export const Route = createFileRoute("/scheduled")({
@@ -54,12 +55,14 @@ function ScheduledPage() {
   const createFn = useServerFn(createScheduledJob);
   const updateFn = useServerFn(updateScheduledJob);
   const toggleFn = useServerFn(toggleScheduledJob);
-  const deleteFn = useServerFn(deleteScheduledJob);\n  const runNowFn = useServerFn(runScheduledJobNow);
+  const deleteFn = useServerFn(deleteScheduledJob);
+  const runNowFn = useServerFn(runScheduledJobNow);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [form, setForm] = useState(emptyForm);
   const [editing, setEditing] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");\n  const [runOutput, setRunOutput] = useState<{ id: string; result: string } | null>(null);
+  const [notice, setNotice] = useState("");
+  const [runOutput, setRunOutput] = useState<{ id: string; result: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -99,7 +102,14 @@ function ScheduledPage() {
     } finally { setBusy(false); }
   };
 
-  const runNow = async (job: Job) => {\n    setBusy(true); setNotice(""); setRunOutput(null);\n    try { const result = await runNowFn({ data: { id: job.id } }); setRunOutput({ id: job.id, result: result.result }); await load(); }\n    catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }\n    finally { setBusy(false); }\n  };\n\n  const remove = async (job: Job) => {
+  const runNow = async (job: Job) => {
+    setBusy(true); setNotice(""); setRunOutput(null);
+    try { const result = await runNowFn({ data: { id: job.id } }); setRunOutput({ id: job.id, result: result.result }); await load(); }
+    catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
+    finally { setBusy(false); }
+  };
+
+  const remove = async (job: Job) => {
     if (!window.confirm(`حذف المهمة «${job.name}»؟`)) return;
     setBusy(true);
     try {
@@ -153,7 +163,8 @@ function ScheduledPage() {
               </dl>
               <div className="mt-4 flex flex-wrap gap-2">
                 <Button size="sm" variant="outline" disabled={busy} onClick={() => { setEditing(job.id); setForm({ name: job.name, instruction: job.instruction, cron: job.cron, timezone: job.timezone, enabled: job.enabled }); }}><Pencil className="size-4" />تعديل</Button>
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => void runNow(job)}><PlayCircle className="size-4" />تشغيل الآن</Button>\n                <Button size="sm" variant="outline" disabled={busy} onClick={() => void toggle(job)}>{job.enabled ? <Pause className="size-4" /> : <Play className="size-4" />}{job.enabled ? "إيقاف" : "استئناف"}</Button>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => void runNow(job)}><PlayCircle className="size-4" />تشغيل الآن</Button>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => void toggle(job)}>{job.enabled ? <Pause className="size-4" /> : <Play className="size-4" />}{job.enabled ? "إيقاف" : "استئناف"}</Button>
                 <Button size="sm" variant="destructive" disabled={busy} onClick={() => void remove(job)}><Trash2 className="size-4" />حذف</Button>
               </div>
             </article>
