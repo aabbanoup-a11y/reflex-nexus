@@ -13,9 +13,14 @@ export async function runLocal(
 ): Promise<string> {
   if (typeof window !== "undefined" && window.AbanoubAIWindows?.localAI) {
     const localAI = window.AbanoubAIWindows.localAI;
-    const state = await localAI.status();
+    let state = await localAI.status();
+    if (!state.configured) {
+      throw new Error("إعداد النموذج المحلي غير مكتمل. اختر llama-server.exe وملف Qwen GGUF من لوحة المساعد أولاً.");
+    }
     if (!state.running) {
-      throw new Error("النموذج المحلي على Windows غير مشغّل. افتح إعداداته من لوحة المساعد وشغّله أولاً.");
+      // Start only after the user has explicitly selected both local files in Settings.
+      state = await localAI.start();
+      if (!state.running) throw new Error(state.lastError || "تعذر تشغيل النموذج المحلي.");
     }
     const messages = [
       { role: "system" as const, content: system },
