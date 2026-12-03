@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireCloudAuth } from "@/integrations/supabase/runtime-auth";
+import { MANAGER_ID } from "@/lib/models30";
 import { nextRun, ownedScheduledJob, scheduleJob, scopeScheduledJobQuery, validateCron } from "@/core/scheduler";
 
 const input = z.object({
@@ -76,4 +77,33 @@ export const deleteScheduledJob = createServerFn({ method: "POST" })
     const { data: row, error } = await query.select("id").single();
     if (error) throw new Error(error.message);
     return row;
+  });
+
+export const runScheduledJobNow = createServerFn({ method: "POST" })
+  .middleware([requireCloudAuth])
+  .inputValidator((value: unknown) => z.object({ id: z.string().uuid() }).parse(value))
+  .handler(async ({ context, data }) => {
+    const db = context.supabase as any;
+    const { data: job, error } = await scopeScheduledJobQuery(
+      db.from("scheduled_jobs").select(selection).eq("id", data.id), context.userId,
+    ).single();
+    if (error || !job) throw new Error(error?.message ?? "المهمة غير موجودة");
+    const network = await import("@/lib/network.server");
+    const result = await network.callModel(
+      MANAGER_ID,
+      "أنت مساعد تنفيذي. نفّذ تعليمات المستخدم كمهمة تحليلية نصية. لا تدّع تنفيذ إجراءات خارجية أو الوصول لبيانات غير متاحة. اذكر بوضوح ما أنجزته وما يحتاج اتصالًا أو صلاحية.",
+      [{ role: "user", content: job.instruction }],
+    );
+    const now = new Date();
+    const next = job.enabled ? nextRun(job.cron, now, job.timezone).toISOString() : job.next_run_at;
+    const { error: updateError } = await scopeScheduledJobQuery(
+      db.from("scheduled_jobs").update({
+        last_run_at: now.toISOString(),
+        last_status: result.slice(0, 500),
+        next_run_at: next,
+        updated_at: now.toISOString(),
+      }).eq("id", data.id), context.userId,
+    );
+    if (updateError) throw new Error(updateError.message);
+    return { result, ran_at: now.toISOString(), next_run_at: next };
   });
