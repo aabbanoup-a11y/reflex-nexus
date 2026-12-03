@@ -71,7 +71,9 @@ function ScheduledPage() {
   }, [listFn]);
   useEffect(() => { void load(); }, [load]);
 
-  const useTemplate = (template: typeof quickTemplates[number]) => { setEditing(null); setForm({ ...template, timezone: "Africa/Cairo", enabled: true }); window.scrollTo({ top: 0, behavior: "smooth" }); };\n\n  const submit = async () => {
+  const useTemplate = (template: typeof quickTemplates[number]) => { setEditing(null); setForm({ ...template, timezone: "Africa/Cairo", enabled: true }); window.scrollTo({ top: 0, behavior: "smooth" }); };
+
+  const submit = async () => {
     setBusy(true);
     setNotice("");
     try {
