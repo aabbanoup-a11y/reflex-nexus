@@ -43,7 +43,7 @@ export const updateScheduledJob = createServerFn({ method: "POST" })
     const db = context.supabase as any;
     const query = scopeScheduledJobQuery(db.from("scheduled_jobs").update({
       ...job,
-      next_run_at: nextRun(job.cron, new Date()).toISOString(),
+      next_run_at: nextRun(job.cron, new Date(), job.timezone).toISOString(),
       updated_at: new Date().toISOString(),
     }).eq("id", data.id), context.userId);
     const { data: row, error } = await query.select(selection).single();
