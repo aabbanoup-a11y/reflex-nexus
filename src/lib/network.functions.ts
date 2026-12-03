@@ -5,6 +5,7 @@ import { requireCloudAuth } from "@/integrations/supabase/runtime-auth";
 import { executeConfirmedCapability, runNetworkTurn, NetworkTurnInput, type TurnReply } from "./agent-runtime.server";
 export type { ToolEvent } from "./agent-runtime.server";
 import { authenticateAccessToken } from "./request-auth.server";
+import { integrationStatus } from "./network.server";
 
 export const networkTurn = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => NetworkTurnInput.parse(input))
@@ -54,3 +55,7 @@ export const mergeRepo = createServerFn({ method: "POST" })
     const n = await import("./network.server");
     return { url: await n.ghMerge(data.repo) };
   });
+
+export const getIntegrationStatus = createServerFn({ method: "GET" })
+  .middleware([requireCloudAuth])
+  .handler(async () => integrationStatus());
