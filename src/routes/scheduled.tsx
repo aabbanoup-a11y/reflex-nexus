@@ -43,6 +43,11 @@ type Job = {
   updated_at: string;
 };
 const emptyForm = { name: "", instruction: "", cron: "0 9 * * *", timezone: "Africa/Cairo", enabled: true };
+const quickTemplates = [
+  { name: "مراجعة أهداف اليوم", instruction: "راجع أهدافي ومهامي المفتوحة، ورتب أولويات اليوم واقترح أول خطوة عملية.", cron: "0 7 * * 0-4" },
+  { name: "مراجعة أسبوعية", instruction: "لخّص إنجازاتي والمهام المتأخرة، وحدد أهم ثلاث أولويات للأسبوع القادم.", cron: "0 18 * * 4" },
+  { name: "تدريب الإنجليزية", instruction: "جهّز جلسة إنجليزية قصيرة: مفردات للمراجعة، سؤال محادثة، وتمرين كتابة.", cron: "0 16 * * *" },
+];
 
 function ScheduledPage() {
   const listFn = useServerFn(listScheduledJobs);
@@ -66,7 +71,7 @@ function ScheduledPage() {
   }, [listFn]);
   useEffect(() => { void load(); }, [load]);
 
-  const submit = async () => {
+  const useTemplate = (template: typeof quickTemplates[number]) => { setEditing(null); setForm({ ...template, timezone: "Africa/Cairo", enabled: true }); window.scrollTo({ top: 0, behavior: "smooth" }); };\n\n  const submit = async () => {
     setBusy(true);
     setNotice("");
     try {
@@ -109,7 +114,7 @@ function ScheduledPage() {
         <UnifiedWorkspaceNav />
         <header className="space-y-2">
           <h1 className="flex items-center gap-2 text-3xl font-bold"><CalendarClock className="size-7 text-primary" />المهام المجدولة</h1>
-          <p className="text-sm text-muted-foreground">المهام معروضة من حسابك فقط. الإنشاء والتعديل يستخدمان سياسات الوصول الحالية؛ التنفيذ الدوري يحتاج عامل جدولة متصلًا.</p>
+          <p className="text-sm text-muted-foreground">أنشئ مهام متكررة بتوقيت القاهرة، وتابع موعدها القادم وحالتها. ملاحظة: الحفظ والجدولة متاحان، لكن التنفيذ الآلي الدائم ينتظر تفعيل عامل الخادم.</p>
         </header>
         {notice && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm">{notice}{/Unauthorized|Unauthorized/i.test(notice) && <Link to="/auth" className="mr-2 text-primary underline">تسجيل الدخول</Link>}</div>}
         <section className="rounded-xl border bg-card p-4 shadow-sm">
@@ -127,8 +132,8 @@ function ScheduledPage() {
           </div>
         </section>
         <section aria-label="قائمة المهام" className="space-y-3">
-          <h2 className="text-lg font-semibold">مهامك ({jobs.length})</h2>
-          {!jobs.length && !notice && <p className="rounded-lg border border-dashed p-6 text-center text-muted-foreground">لا توجد مهام بعد.</p>}
+          <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">مهامك ({jobs.length})</h2><Button size="sm" variant="ghost" onClick={() => void load()} disabled={busy}>تحديث القائمة</Button></div>
+          {!jobs.length && !notice && <div className="rounded-lg border border-dashed p-6 text-center"><p className="font-medium">لا توجد مهام محفوظة حتى الآن.</p><p className="mt-1 text-sm text-muted-foreground">اختر قالبًا بالأعلى أو أنشئ مهمة مخصصة. ستظهر هنا بعد حفظها.</p></div>}
           {jobs.map((job) => (
             <article key={job.id} className="rounded-xl border bg-card p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
