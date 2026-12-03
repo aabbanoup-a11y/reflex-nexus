@@ -116,8 +116,12 @@ function ScheduledPage() {
           <h1 className="flex items-center gap-2 text-3xl font-bold"><CalendarClock className="size-7 text-primary" />المهام المجدولة</h1>
           <p className="text-sm text-muted-foreground">أنشئ مهام متكررة بتوقيت القاهرة، وتابع موعدها القادم وحالتها. ملاحظة: الحفظ والجدولة متاحان، لكن التنفيذ الآلي الدائم ينتظر تفعيل عامل الخادم.</p>
         </header>
-        {notice && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm">{notice}{/Unauthorized|Unauthorized/i.test(notice) && <Link to="/auth" className="mr-2 text-primary underline">تسجيل الدخول</Link>}</div>}
+        {notice && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm">{notice}{/unauthorized/i.test(notice) && <Link to="/login" className="mr-2 text-primary underline">تسجيل الدخول</Link>}</div>}
         <section className="rounded-xl border bg-card p-4 shadow-sm">
+          <h2 className="mb-3 text-lg font-semibold">قوالب سريعة</h2>
+          <div className="mb-5 flex flex-wrap gap-2">
+            {quickTemplates.map((template) => <Button key={template.name} type="button" size="sm" variant="outline" onClick={() => useTemplate(template)}>{template.name}</Button>)}
+          </div>
           <h2 className="mb-4 text-lg font-semibold">{editing ? "تعديل المهمة" : "مهمة جديدة"}</h2>
           <div className="grid gap-3 md:grid-cols-2">
             <label className="space-y-1 text-sm">الاسم<Input aria-label="اسم المهمة" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
