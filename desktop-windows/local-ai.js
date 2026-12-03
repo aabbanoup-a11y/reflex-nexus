@@ -20,7 +20,7 @@ function readSettings(file) {
       apiKey: typeof value.apiKey === "string" ? value.apiKey : crypto.randomBytes(32).toString("hex"),
     };
   } catch {
-    return { runtimePath: "", modelPath: "" };
+    return { runtimePath: "", modelPath: "", apiKey: crypto.randomBytes(32).toString("hex") };
   }
 }
 
@@ -91,6 +91,8 @@ function registerLocalAI({ app, ipcMain, dialog, trustedOrigin }) {
     }
 
     lastError = null;
+    if (!settings.apiKey) settings.apiKey = crypto.randomBytes(32).toString("hex");
+    persist();
     processHandle = spawn(settings.runtimePath, [
       "--model", settings.modelPath,
       "--host", HOST,
