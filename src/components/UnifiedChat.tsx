@@ -16,7 +16,7 @@ import { getMemoryState, setMemorySettings } from "@/lib/memory.functions";
 type Entry = { id: string; who: string; content: string; is_error: boolean; created_at: string; tools?: unknown };
 const entriesSchema = z.array(z.object({ id: z.string(), who: z.string(), content: z.string(), is_error: z.boolean(), created_at: z.string() }));
 const streamEvent = z.object({ type: z.enum(["progress", "result", "error"]), stage: z.string().optional(), text: z.string().optional(), errors: z.array(z.string()).optional(), expertCount: z.number().optional() });
-const LOCAL_MODELS = ["local/Llama-3.2-1B-Instruct-q4f16_1-MLC", "local/Qwen2.5-0.5B-Instruct-q4f16_1-MLC"];
+const LOCAL_MODELS = ["local/qwen3-0.6b", "local/qwen3-1.7b"];
 
 export function UnifiedChat() {
   const { user, ready, authError } = useAuth();
@@ -31,23 +31,27 @@ export function UnifiedChat() {
   const [memoryEnabled, setMemoryEnabled] = useState(false);
   const [runtime, setRuntime] = useState("auto");
   const [online, setOnline] = useState(true);
+  const [desktopAvailable, setDesktopAvailable] = useState(false);
   const [localEntries, setLocalEntries] = useState<Entry[]>([]);
   const [optimistic, setOptimistic] = useState<Entry[]>([]);
   const bottom = useRef<HTMLDivElement>(null);
   const history = useQuery<Entry[]>({ queryKey: ["unified-chat", user?.id], enabled: Boolean(user && online), queryFn: async () => (await historyFn()) as Entry[], retry: false });
-  const entries: Entry[] = [...(online ? history.data ?? [] : localEntries), ...optimistic].filter((entry, index, all) => all.findIndex((other) => other.id === entry.id) === index);
+  const entries: Entry[] = [...(online && runtime !== "local" && user ? history.data ?? [] : localEntries), ...optimistic].filter((entry, index, all) => all.findIndex((other) => other.id === entry.id) === index);
   useEffect(() => {
+    setDesktopAvailable(Boolean(window.abanoubaiDesktop));
     const update = () => setOnline(navigator.onLine); update();
     window.addEventListener("online", update); window.addEventListener("offline", update);
     return () => { window.removeEventListener("online", update); window.removeEventListener("offline", update); };
   }, []);
   useEffect(() => {
     setOptimistic([]); setNotice(""); setLocalEntries([]);
-    if (!user) { queryClient.removeQueries({ queryKey: ["unified-chat"] }); return; }
-    try { setLocalEntries(entriesSchema.parse(JSON.parse(localStorage.getItem(`abanoubai-chat:${user.id}`) ?? "[]"))); } catch { /* no valid owner cache */ }
-    const channel = supabase.channel(`unified-chat:${user.id}`).on("postgres_changes", { event: "INSERT", schema: "public", table: "network_messages", filter: `user_id=eq.${user.id}` }, () => void queryClient.invalidateQueries({ queryKey: ["unified-chat", user.id] })).subscribe();
+    const storageId = user?.id ?? (desktopAvailable ? "desktop-local" : null);
+    if (!storageId) { queryClient.removeQueries({ queryKey: ["unified-chat"] }); return; }
+    try { setLocalEntries(entriesSchema.parse(JSON.parse(localStorage.getItem("abanoubai-chat:" + storageId) ?? "[]"))); } catch { /* no valid local cache */ }
+    if (!user) return;
+    const channel = supabase.channel("unified-chat:" + user.id).on("postgres_changes", { event: "INSERT", schema: "public", table: "network_messages", filter: "user_id=eq." + user.id }, () => void queryClient.invalidateQueries({ queryKey: ["unified-chat", user.id] })).subscribe();
     return () => { void supabase.removeChannel(channel); };
-  }, [user?.id, queryClient]);
+  }, [user?.id, desktopAvailable, queryClient]);
   useEffect(() => {
     if (user && history.data) {
       setLocalEntries(history.data);
@@ -60,26 +64,46 @@ export function UnifiedChat() {
     setOptimistic((current) => [...current, entry]); return entry;
   };
   async function send() {
-    const message = input.trim(); if (!message || busy || !user) return;
+    const message = input.trim();
+    const localAllowed = desktopAvailable && (runtime === "local" || !online);
+    if (!message || busy || (!user && !localAllowed)) return;
     setInput(""); setNotice(""); setBusy("حفظ الرسالة وبدء التنسيق");
     const request = push("me", message);
     try {
       if (!online || runtime === "local") {
         const { runLocal } = await import("@/lib/local-llm");
-        let answer = ""; let lastError = "";
-        for (const model of LOCAL_MODELS) {
-          try { answer = await runLocal(model, "أنت AbanoubAI المحلي. رد بالعربية. لا توجد خدمات خادمية أو أدوات هاتف أو GitHub دون الإنترنت. لا تدع تنفيذها. استخدم سياق المحادثة فقط ولا تدع تدريب الأوزان.", [...entries, request].map((row) => ({ who: row.who, text: row.content })), setBusy); break; }
-          catch (error) { lastError = error instanceof Error ? error.message : "فشل التشغيل المحلي"; }
+        const thread = [...entries, request].map((row) => ({ who: row.who, text: row.content }));
+        const system = "أنت AbanoubAI المحلي. رد بالعربية. لا توجد خدمات خادمية أو أدوات هاتف أو GitHub دون الإنترنت. لا تدّع تنفيذها. استخدم سياق المحادثة فقط ولا تدّع تدريب أوزان النموذج.";
+        let draft = "";
+        let answer = "";
+        let lastError = "";
+        try {
+          setBusy("النموذج المحلي الأول يحلل الطلب");
+          draft = await runLocal(LOCAL_MODELS[0]!, system, thread, setBusy);
+          setBusy("النموذج المحلي الثاني يراجع ويحسن الإجابة");
+          answer = await runLocal(LOCAL_MODELS[1]!, system + " أنت المراجع الثاني. افحص الدقة والوضوح وأصلح الأخطاء دون إضافة معلومات غير مؤكدة.", [
+            ...thread,
+            { who: "AbanoubAI", text: draft },
+            { who: "me", text: "راجع المسودة السابقة وحسنها، وأخرج الإجابة النهائية فقط." },
+          ], setBusy);
+        } catch (error) {
+          lastError = error instanceof Error ? error.message : "فشل التشغيل المحلي";
+          if (!draft) throw error;
+          answer = draft;
         }
-        if (!answer) throw new Error(`${lastError}. النموذجان يحتاجان WebGPU وتنزيلًا أوليًا متصلًا؛ لا توجد نتيجة محلية جاهزة.`);
+        if (!answer) throw new Error(lastError || "لم يرجع النموذجان إجابة.");
         const reply = push("AbanoubAI", answer);
         const cached = [...entries, request, reply].slice(-100);
-        setLocalEntries(cached); localStorage.setItem(`abanoubai-chat:${user.id}`, JSON.stringify(cached));
-        setNotice("رد محلي؛ لم تُنفذ أدوات سحابية. هذه الرسائل محفوظة على هذا الجهاز فقط.");
+        const storageId = user?.id ?? "desktop-local";
+        setLocalEntries(cached);
+        localStorage.setItem("abanoubai-chat:" + storageId, JSON.stringify(cached));
+        setOptimistic([]);
+        setNotice("رد محلي بمراجعة نموذجين؛ لم تُنفذ أدوات سحابية. المحادثة محفوظة محليًا على هذا الجهاز.");
         return;
       }
+      if (!user) throw new Error("يلزم اتصال الإنترنت لبدء جلسة الضيف السحابية.");
       const { data } = await supabase.auth.getSession();
-      if (!data.session) throw new Error("انتهت جلسة الحساب؛ سجّل الدخول مجددًا.");
+      if (!data.session) throw new Error("انتهت جلسة الضيف؛ أعد الاتصال بالإنترنت.");
       const response = await fetch("/api/public/unified-chat", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session.access_token}` }, body: JSON.stringify({ id: request.id, message }) });
       if (!response.ok || !response.body) {
         const result = await response.json().catch(() => ({})) as { error?: string };
@@ -106,8 +130,9 @@ export function UnifiedChat() {
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "تعذر إكمال الرد");
     } finally {
-      setBusy(""); await queryClient.invalidateQueries({ queryKey: ["unified-chat", user.id] });
-      if (online) setOptimistic([]);
+      setBusy("");
+      if (user) await queryClient.invalidateQueries({ queryKey: ["unified-chat", user.id] });
+      setOptimistic([]);
     }
   }
   async function toggleSettings() {
@@ -131,7 +156,7 @@ export function UnifiedChat() {
       <div ref={bottom} />
     </section>
     {notice && <p role="status" className="mb-3 flex items-start gap-2 text-sm text-muted-foreground"><AlertCircle className="mt-0.5 size-4 shrink-0" />{notice}</p>}
-    {authError && ready && !user && <p role="alert" className="border-t border-border py-3 text-sm text-destructive">تعذر بدء الاستخدام المباشر: {authError}. تحقق من تفعيل Anonymous Sign-ins في إعدادات Supabase.</p>}
-    <form className="sticky bottom-0 flex items-end gap-2 border-t border-border bg-background py-3" onSubmit={(event) => { event.preventDefault(); void send(); }}><Textarea aria-label="رسالتك إلى AbanoubAI" placeholder="اكتب رسالتك…" value={input} disabled={!ready || busy !== "" || !user} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} className="max-h-40 min-h-14 flex-1 resize-none" /><Button type="submit" size="icon" className="size-12 shrink-0" disabled={!input.trim() || Boolean(busy) || !user} aria-label="إرسال الرسالة" title="إرسال"><Send className="size-5" /></Button></form>
+    {authError && ready && !user && !(desktopAvailable && (!online || runtime === "local")) && <p role="alert" className="border-t border-border py-3 text-sm text-destructive">تعذر بدء جلسة الضيف السحابية: {authError}. يمكنك استخدام النموذجين المحليين على تطبيق Windows.</p>}
+    <form className="sticky bottom-0 flex items-end gap-2 border-t border-border bg-background py-3" onSubmit={(event) => { event.preventDefault(); void send(); }}><Textarea aria-label="رسالتك إلى AbanoubAI" placeholder="اكتب رسالتك…" value={input} disabled={!ready || busy !== "" || (!user && !(desktopAvailable && (!online || runtime === "local")))} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} className="max-h-40 min-h-14 flex-1 resize-none" /><Button type="submit" size="icon" className="size-12 shrink-0" disabled={!input.trim() || Boolean(busy) || !user} aria-label="إرسال الرسالة" title="إرسال"><Send className="size-5" /></Button></form>
   </main>;
 }
