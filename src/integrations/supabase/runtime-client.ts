@@ -28,7 +28,7 @@ function make(): SupabaseClient<Database> {
       },
     },
     auth: { storage: brokeredPreviewStorage(), persistSession: true, autoRefreshToken: true },
-  });
+  }) as unknown as SupabaseClient<Database>;
 }
 
 let client: ReturnType<typeof make> | undefined;
