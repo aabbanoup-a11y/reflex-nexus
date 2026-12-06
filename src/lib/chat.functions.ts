@@ -75,26 +75,12 @@ export const askAssistant = createServerFn({ method: "POST" })
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
-    // سجل النماذج الحقيقي من قاعدة البيانات.
-    const { data: registry } = await supabaseAdmin
-      .from("ai_models")
-      .select("id, supports_images, supports_video, supports_files, enabled, priority")
-      .eq("enabled", true)
-      .order("priority");
-    const reg = registry ?? [];
-
-    const hasVideo = data.attachments.some((a) => a.mime.startsWith("video/") || a.mime.startsWith("audio/"));
-    const hasImage = data.attachments.some((a) => a.mime.startsWith("image/"));
-    const hasFile = data.attachments.some((a) => !a.mime.startsWith("image/") && !a.mime.startsWith("video/") && !a.mime.startsWith("audio/"));
-    const capable = (id: string) => {
-      const r = reg.find((x) => x.id === id);
-      if (!r) return reg.length === 0 || (!hasVideo && !hasImage && !hasFile);
-      return (!hasVideo || r.supports_video) && (!hasImage || r.supports_images) && (!hasFile || r.supports_files);
-    };
-
-    const base = [data.model, ...data.fallbacks, ...reg.map((r) => r.id)];
-    const chain = [...new Set(base)].filter(capable);
-    if (chain.length === 0) throw new Error("مفيش نموذج مفعّل يقدر يقرا نوع الملف ده.");
+    // The current schema uses the "models" registry, not the removed "ai_models" table.
+    // Route through the same Cloudflare model family used by the unified chat.
+    const chain = [
+      "cf/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      "cf/@cf/qwen/qwen3-30b-a3b-fp8",
+    ];
 
     const parts: Part[] = [];
     for (const a of data.attachments.slice(0, 10)) {
