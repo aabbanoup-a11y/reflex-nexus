@@ -125,7 +125,21 @@ describe("capability execution loop", () => {
     expect(approved.status).toBe("succeeded");
   });
 
-  it("blocks guest sessions from server-side GitHub and Cloudflare credentials", async () => {\n    defineCapability({\n      id: "test.private_github_read", kind: "tool", description: "قراءة تكامل خاص للاختبار",\n      inputSchema: z.object({}).strict(), inputJsonSchema: { type: "object" },\n      handler: async () => successfulObservation,\n      permissions: ["authenticated", "github:read"], risk: "safe", version: "1.0.0",\n      tests: [{ id: "private.github.guest", description: "تُحجب عن جلسة الضيف" }],\n    });\n    const result = await executeCapability("test.private_github_read", {}, {\n      userId: "guest-device", claims: { is_anonymous: true },\n    });\n    expect(result.status).toBe("failed");\n    expect(result.output).toContain("جلسة الضيف");\n  });\n  it("parses only the unified advertised tag and executes its real registry entry", async () => {
+  it("blocks guest sessions from server-side GitHub and Cloudflare credentials", async () => {
+    defineCapability({
+      id: "test.private_github_read", kind: "tool", description: "قراءة تكامل خاص للاختبار",
+      inputSchema: z.object({}).strict(), inputJsonSchema: { type: "object" },
+      handler: async () => successfulObservation,
+      permissions: ["authenticated", "github:read"], risk: "safe", version: "1.0.0",
+      tests: [{ id: "private.github.guest", description: "تُحجب عن جلسة الضيف" }],
+    });
+    const result = await executeCapability("test.private_github_read", {}, {
+      userId: "guest-device", claims: { is_anonymous: true },
+    });
+    expect(result.status).toBe("failed");
+    expect(result.output).toContain("جلسة الضيف");
+  });
+  it("parses only the unified advertised tag and executes its real registry entry", async () => {
     registerTestCapability();
     const calls = parseCapabilityCalls('[[CAPABILITY:test.echo|{"value":"موثق"}]]');
     expect(calls).toHaveLength(1);
