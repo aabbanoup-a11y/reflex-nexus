@@ -103,7 +103,7 @@ async function createWindow() {
     backgroundColor: "#0D0D10",
     title: "AbanoubAI Companion",
     webPreferences: {
-      preload: join(app.getAppPath(), "electron", "preload.mjs"),
+      preload: join(app.getAppPath(), "electron", "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
