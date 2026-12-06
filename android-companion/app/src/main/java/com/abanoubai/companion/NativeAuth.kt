@@ -97,6 +97,21 @@ class NativeAuthClient(context: Context) {
     fun email(): String = store.load()?.email.orEmpty()
     fun signOut() = store.clear()
 
+    suspend fun ensureAnonymousSession() = withContext(Dispatchers.IO) {
+        val existing = store.load()
+        if (existing != null && existing.expiresAt > System.currentTimeMillis() / 1000 + 90) return@withContext
+        val request = Request.Builder()
+            .url("$baseUrl/auth/v1/signup")
+            .header("apikey", apiKey)
+            .post("{}".toRequestBody(jsonType))
+            .build()
+        http.newCall(request).execute().use { response ->
+            val data = JSONObject(response.body?.string().orEmpty())
+            if (!response.isSuccessful) throw IllegalStateException(authError(data, response.code))
+            store.save(parseSession(data, ""))
+        }
+    }
+
     suspend fun signIn(email: String, password: String) = withContext(Dispatchers.IO) {
         require(email.contains("@") && password.isNotBlank()) { "أدخل البريد الإلكتروني وكلمة المرور." }
         val body = JSONObject().put("email", email.trim()).put("password", password)
@@ -113,7 +128,7 @@ class NativeAuthClient(context: Context) {
     }
 
     private fun sessionOrRefresh(): NativeSession {
-        val session = store.load() ?: throw IllegalStateException("سجّل الدخول أولًا.")
+        val session = store.load() ?: throw IllegalStateException("تعذر إنشاء جلسة استخدام تلقائية.")
         if (session.expiresAt > System.currentTimeMillis() / 1000 + 90) return session
         val body = JSONObject().put("refresh_token", session.refreshToken)
         val request = Request.Builder()
