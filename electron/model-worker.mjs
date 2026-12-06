@@ -10,12 +10,12 @@ const catalog = {
   "qwen3-0.6b": {
     file: "Qwen3-0.6B-Q4_K_M.gguf",
     url: "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf",
-    minimumBytes: 390_000_000,
+    expectedBytes: 396_705_472,
   },
   "qwen3-1.7b": {
     file: "Qwen3-1.7B-Q4_K_M.gguf",
     url: "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf",
-    minimumBytes: 1_080_000_000,
+    expectedBytes: 1_107_409_472,
   },
 };
 
@@ -33,41 +33,56 @@ async function ensureDownloaded(id) {
   if (!config) throw new Error("معرف النموذج المحلي غير معروف.");
   await mkdir(directory, { recursive: true });
   const destination = join(directory, config.file);
+  const partial = destination + ".partial";
   try {
     const existing = await stat(destination);
-    if (existing.size >= config.minimumBytes) return destination;
+    if (existing.size === config.expectedBytes) return destination;
+    await unlink(destination);
   } catch {}
-  const partial = destination + ".partial";
-  try { await unlink(partial); } catch {}
-  progress("download-start", { modelId: id });
-  const response = await fetch(config.url, { redirect: "follow", signal: AbortSignal.timeout(120_000) });
+  let offset = 0;
+  try {
+    const existingPartial = await stat(partial);
+    offset = Math.min(existingPartial.size, config.expectedBytes);
+    if (existingPartial.size >= config.expectedBytes) {
+      await rename(partial, destination);
+      return destination;
+    }
+  } catch {}
+  progress("download-start", { modelId: id, resumedBytes: offset });
+  const headers = offset > 0 ? { Range: "bytes=" + offset + "-" } : {};
+  const response = await fetch(config.url, { redirect: "follow", headers, signal: AbortSignal.timeout(20 * 60 * 1000) });
+  if (response.status === 416) {
+    const current = await stat(partial).catch(() => ({ size: 0 }));
+    if (current.size === config.expectedBytes) { await rename(partial, destination); return destination; }
+    throw new Error("تعذر استكمال تنزيل النموذج؛ أعد المحاولة وسيُستأنف من الجزء المحفوظ.");
+  }
   if (!response.ok || !response.body) throw new Error("تعذر تنزيل ملف النموذج " + id + " (" + response.status + ").");
-  const total = Number(response.headers.get("content-length") || 0);
-  const output = createWriteStream(partial);
+  const append = offset > 0 && response.status === 206;
+  if (offset > 0 && !append) offset = 0;
+  const output = createWriteStream(partial, { flags: append ? "a" : "w" });
   const reader = response.body.getReader();
-  let received = 0;
+  let received = offset;
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
       received += value.byteLength;
       if (!output.write(Buffer.from(value))) await once(output, "drain");
-      if (total > 0) progress("download-progress", { modelId: id, percent: Math.min(100, Math.round(received * 100 / total)) });
+      progress("download-progress", { modelId: id, percent: Math.min(100, Math.round(received * 100 / config.expectedBytes)), receivedBytes: received, totalBytes: config.expectedBytes });
     }
     output.end();
     await once(output, "finish");
     const downloaded = await stat(partial);
-    if (downloaded.size < config.minimumBytes) throw new Error("ملف النموذج الذي تم تنزيله أصغر من الحجم المتوقع.");
+    if (downloaded.size !== config.expectedBytes) throw new Error("التنزيل غير مكتمل؛ احتفظت بالجزء الذي تم تنزيله وسأستكمله في المحاولة التالية.");
     await rename(partial, destination);
   } catch (error) {
     output.destroy();
-    try { await unlink(partial); } catch {}
+    // Keep the partial file so the next attempt can resume instead of downloading it again.
     throw error;
   }
   progress("download-complete", { modelId: id });
   return destination;
 }
-
 async function disposeLoadedModel() {
   if (loadedModel) await loadedModel.dispose();
   loadedModel = undefined;
@@ -130,7 +145,7 @@ async function status() {
   for (const [id, config] of Object.entries(catalog)) {
     try {
       const file = await stat(join(directory, config.file));
-      result[id] = { downloaded: file.size >= config.minimumBytes, bytes: file.size };
+      result[id] = { downloaded: file.size === config.expectedBytes, bytes: file.size };
     } catch {
       result[id] = { downloaded: false, bytes: 0 };
     }
