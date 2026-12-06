@@ -19,6 +19,26 @@ type Employee = {
 };
 type ExpertAnswer = { employee: Employee; model: string; answer: string };
 
+type RateBucket = { minuteStart: number; minuteCount: number; hourStart: number; hourCount: number };
+const rateBuckets = new Map<string, RateBucket>();
+function allowGuestRequest(key: string) {
+  const now = Date.now();
+  const current = rateBuckets.get(key) ?? { minuteStart: now, minuteCount: 0, hourStart: now, hourCount: 0 };
+  if (now - current.minuteStart >= 60_000) { current.minuteStart = now; current.minuteCount = 0; }
+  if (now - current.hourStart >= 3_600_000) { current.hourStart = now; current.hourCount = 0; }
+  if (current.minuteCount >= 10 || current.hourCount >= 60) { rateBuckets.set(key, current); return false; }
+  current.minuteCount += 1;
+  current.hourCount += 1;
+  rateBuckets.set(key, current);
+  if (rateBuckets.size > 5000) {
+    for (const [bucketKey, bucket] of rateBuckets) {
+      if (now - bucket.hourStart > 3_600_000) rateBuckets.delete(bucketKey);
+      if (rateBuckets.size <= 4000) break;
+    }
+  }
+  return true;
+}
+
 const MODELS = {
   gemini: "google/gemini-2.5-flash",
   gpt: "openai/gpt-4.1-mini",
@@ -152,7 +172,7 @@ async function answerWithTeam(message: string, history: Message[], system: strin
 
   return {
     answer,
-    provider: "cloudflare-team",
+    provider: "lovable-cloud-team",
     team: {
       rosterCount: roster.length,
       selectedCount: successful.length,
@@ -184,6 +204,8 @@ Deno.serve(async (req: Request) => {
     if (!userResponse.ok) return reply(401, { error: "GUEST_SESSION_INVALID_OR_EXPIRED" });
     const user = await userResponse.json();
     if (user.is_anonymous !== true) return reply(403, { error: "ANONYMOUS_SESSION_REQUIRED" });
+    const clientIp = req.headers.get("cf-connecting-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+    if (!allowGuestRequest(String(user.id) + ":" + clientIp)) return reply(429, { error: "GUEST_RATE_LIMITED", retryAfterSeconds: 60 });
 
     let input: unknown;
     try { input = JSON.parse(raw); } catch { return reply(400, { error: "INVALID_JSON" }); }
@@ -207,18 +229,8 @@ Deno.serve(async (req: Request) => {
       : "أنت AbanoubAI، مساعد عملي يجيب بلغة المستخدم. كن دقيقًا، صرّح بعدم اليقين، ولا تدّع تنفيذ أي إجراء على الجهاز أو الخدمات ما لم يتم التحقق منه. اطلب موافقة واضحة قبل الإجراءات الخارجية أو التي تغيّر بيانات أو إعدادات.";
 
     if (body.mode === "single") {
-      const attempts = await Promise.allSettled([
-        gatewayChat(MODELS.gemini, [...history, { role: "user", content: message }], system, 900),
-        gatewayChat(MODELS.gpt, [...history, { role: "user", content: message }], system, 900),
-        gatewayChat(MODELS.claude, [...history, { role: "user", content: message }], system, 900),
-      ]);
-      const answers = attempts.flatMap((item) => item.status === "fulfilled" ? [item.value] : []);
-      if (!answers.length) return reply(503, { error: "NO_CLOUD_MODEL_AVAILABLE" });
-      const answer = answers.length === 1 ? answers[0]! : await gatewayChat(MODELS.gemini,
-        [{ role: "user", content: JSON.stringify({ request: message, answers }) }],
-        "ادمج الإجابات في نتيجة واحدة دقيقة ومختصرة. لا تضف ادعاءات غير موجودة في الإجابات.", 1200,
-      ).catch(() => answers[0]!);
-      return reply(200, { answer, provider: "lovable-cloud-single", team: { rosterCount: 0, selectedCount: 0, reviewed: false }, models: ["gemini", "gpt", "claude"] });
+      const answer = await gatewayChat(MODELS.gemini, [...history, { role: "user", content: message }], system, 900);
+      return reply(200, { answer, provider: "lovable-cloud-single", team: { rosterCount: 0, selectedCount: 0, reviewed: false }, models: ["gemini"] });
     }
     try {
       const result = await answerWithTeam(message, history, system);
