@@ -1,5 +1,5 @@
 // Browser client bound directly to the AbanoubAI Supabase project.
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "./types";
 import { brokeredPreviewStorage } from "./previewAuthStorage";
 
@@ -7,7 +7,7 @@ import { brokeredPreviewStorage } from "./previewAuthStorage";
 const FALLBACK_URL = "https://wobfdslqlmvlatyrtgkd.supabase.co";
 const FALLBACK_KEY = "sb_publishable_mvMX_Ih1Dri5MOmYTq02Gw_2a_iFiwZ";
 
-function make() {
+function make(): SupabaseClient<Database> {
   const url =
     import.meta.env['VITE_SUPABASE_URL'] ||
     (typeof process !== "undefined" ? process.env["SUPABASE_URL"] : undefined) ||

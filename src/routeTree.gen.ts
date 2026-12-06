@@ -28,6 +28,7 @@ import { Route as AuthenticatedCompanionRouteImport } from './routes/_authentica
 import { Route as AuthenticatedMemoryRouteImport } from './routes/_authenticated/memory'
 import { Route as AuthenticatedPathsUiRouteImport } from './routes/_authenticated/paths-ui'
 import { Route as ChatIdRouteImport } from './routes/chat.$id'
+import { Route as ApiPublicUnifiedChatRouteImport } from './routes/api/public/unified-chat'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -123,6 +124,11 @@ const ChatIdRoute = ChatIdRouteImport.update({
   path: '/$id',
   getParentRoute: () => ChatRoute,
 } as any)
+const ApiPublicUnifiedChatRoute = ApiPublicUnifiedChatRouteImport.update({
+  id: '/api/public/unified-chat',
+  path: '/api/public/unified-chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -143,6 +149,7 @@ export interface FileRoutesByFullPath {
   '/memory': typeof AuthenticatedMemoryRoute
   '/paths-ui': typeof AuthenticatedPathsUiRoute
   '/chat/$id': typeof ChatIdRoute
+  '/api/public/unified-chat': typeof ApiPublicUnifiedChatRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -163,6 +170,7 @@ export interface FileRoutesByTo {
   '/memory': typeof AuthenticatedMemoryRoute
   '/paths-ui': typeof AuthenticatedPathsUiRoute
   '/chat/$id': typeof ChatIdRoute
+  '/api/public/unified-chat': typeof ApiPublicUnifiedChatRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -185,6 +193,7 @@ export interface FileRoutesById {
   '/_authenticated/memory': typeof AuthenticatedMemoryRoute
   '/_authenticated/paths-ui': typeof AuthenticatedPathsUiRoute
   '/chat/$id': typeof ChatIdRoute
+  '/api/public/unified-chat': typeof ApiPublicUnifiedChatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -207,6 +216,7 @@ export interface FileRouteTypes {
     | '/memory'
     | '/paths-ui'
     | '/chat/$id'
+    | '/api/public/unified-chat'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -227,6 +237,7 @@ export interface FileRouteTypes {
     | '/memory'
     | '/paths-ui'
     | '/chat/$id'
+    | '/api/public/unified-chat'
   id:
     | '__root__'
     | '/'
@@ -248,6 +259,7 @@ export interface FileRouteTypes {
     | '/_authenticated/memory'
     | '/_authenticated/paths-ui'
     | '/chat/$id'
+    | '/api/public/unified-chat'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -266,6 +278,7 @@ export interface RootRouteChildren {
   RemoteRoute: typeof RemoteRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   ScheduledRoute: typeof ScheduledRoute
+  ApiPublicUnifiedChatRoute: typeof ApiPublicUnifiedChatRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -403,6 +416,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatIdRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/api/public/unified-chat': {
+      id: '/api/public/unified-chat'
+      path: '/api/public/unified-chat'
+      fullPath: '/api/public/unified-chat'
+      preLoaderRoute: typeof ApiPublicUnifiedChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -447,6 +467,7 @@ const rootRouteChildren: RootRouteChildren = {
   RemoteRoute: RemoteRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   ScheduledRoute: ScheduledRoute,
+  ApiPublicUnifiedChatRoute: ApiPublicUnifiedChatRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
