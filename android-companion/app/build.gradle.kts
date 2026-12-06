@@ -44,9 +44,9 @@ android {
     }
     buildTypes {
         debug {
-            applicationIdSuffix = ".test"
-            versionNameSuffix = "-test"
-            resValue("string", "app_label", "AbanoubAI Companion (اختبار)")
+            // Debug signing is used for direct sideload distribution by explicit product choice.
+            // Keep the production package ID and display name; this remains a debug-signed APK.
+            resValue("string", "app_label", "AbanoubAI Companion")
         }
         release {
             isMinifyEnabled = false
