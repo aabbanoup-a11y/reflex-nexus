@@ -87,6 +87,29 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  desktop:
+    name: Windows desktop installer and CPU model smoke test
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Test both local CPU models
+        run: npm run desktop:smoke
+      - name: Build standalone Windows installer
+        run: npm run desktop:dist
+      - name: Upload Windows installer
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: abanoubai-companion-windows-debug
+          path: release/desktop/*.exe
+          if-no-files-found: error
+          retention-days: 14
   autonomous-merge:
     name: Merge tested update automatically
     needs: [web, android, edge-functions]
