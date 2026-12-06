@@ -34,7 +34,7 @@ export function UnifiedChat() {
   const [localEntries, setLocalEntries] = useState<Entry[]>([]);
   const [optimistic, setOptimistic] = useState<Entry[]>([]);
   const bottom = useRef<HTMLDivElement>(null);
-  const history = useQuery({ queryKey: ["unified-chat", user?.id], enabled: Boolean(user && online), queryFn: () => historyFn(), retry: false });
+  const history = useQuery<Entry[]>({ queryKey: ["unified-chat", user?.id], enabled: Boolean(user && online), queryFn: async () => (await historyFn()) as Entry[], retry: false });
   const entries: Entry[] = [...(online ? history.data ?? [] : localEntries), ...optimistic].filter((entry, index, all) => all.findIndex((other) => other.id === entry.id) === index);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine); update();

@@ -12,7 +12,6 @@ export async function modelText(instructions: string, input: string) {
   for await (const event of stream) {
     if (event.type === "response.output_text.delta") result += event.delta;
     if (event.type === "response.refusal.delta") result += event.delta;
-    if (event.type === "response.failed" || event.type === "response.incomplete" || event.type === "error") throw new Error("لم يكتمل رد مزود النموذج؛ لا يُعاد الطلب تلقائيًا.");
   }
   if (!result.trim()) throw new Error("مزود النموذج رجع ردًا فارغًا.");
   return result.trim();

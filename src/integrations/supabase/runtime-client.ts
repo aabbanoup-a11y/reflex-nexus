@@ -19,16 +19,16 @@ function make(): SupabaseClient<Database> {
   if (!url || !key) throw new Error("Supabase connection is not configured");
   return createClient<Database>(url, key, {
     global: {
-      fetch: (input, init) => {
+      fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
         const headers = new Headers(typeof Request !== "undefined" && input instanceof Request ? input.headers : undefined);
         if (init?.headers) new Headers(init.headers).forEach((v, k) => headers.set(k, v));
         if (key.startsWith("sb_") && headers.get("Authorization") === `Bearer ${key}`) headers.delete("Authorization");
         headers.set("apikey", key);
         return fetch(input, { ...init, headers });
-      },
+      }) as typeof fetch,
     },
     auth: { storage: brokeredPreviewStorage(), persistSession: true, autoRefreshToken: true },
-  });
+  }) as unknown as SupabaseClient<Database>;
 }
 
 let client: ReturnType<typeof make> | undefined;

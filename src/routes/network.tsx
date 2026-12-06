@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useRef, useState } from "react";
-import { networkTurn, type ToolEvent } from "@/lib/network.functions";
+import { networkTurn } from "@/lib/network.functions";
 import { askAssistant } from "@/lib/chat.functions";
 import { MANAGER_ID, MANAGER_LABEL, NET_MODELS, isLocal, netLabel } from "@/lib/models30";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,7 @@ export const Route = createFileRoute("/network")({
 });
 
 type AttachmentView = { name: string; type: string; size: number };
+type ToolEvent = { tool: string; ok: boolean; text: string; link?: string | undefined; shot?: string | undefined };
 type Entry = { id: string; who: string; text: string; tools?: ToolEvent[]; err?: boolean; attachments?: AttachmentView[] };
 type PhoneDevice = { id: string; device_name: string; status: string; last_seen_at: string | null };
 const KEY = "network-thread-v1";
