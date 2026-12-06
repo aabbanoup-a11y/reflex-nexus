@@ -244,10 +244,10 @@ private fun NativeChatScreen(auth: NativeAuthClient) {
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Surface(color = Panel, shape = RoundedCornerShape(30.dp)) {
-                Text("● متصل بالحساب", color = Color(0xFF9ED9A5), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                Text("● جلسة ضيف آمنة", color = Color(0xFF9ED9A5), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
             }
             Spacer(Modifier.weight(1f))
-            Text("Cloud AI · Supabase", color = Gold, fontSize = 10.sp)
+            Text("Cloud AI · Team routing", color = Gold, fontSize = 10.sp)
         }
         Spacer(Modifier.height(10.dp))
         LazyColumn(
@@ -368,10 +368,10 @@ private fun NativeSettingsScreen(auth: NativeAuthClient, onSignedOut: () -> Unit
     Column(Modifier.fillMaxSize().padding(20.dp)) {
         Text("الإعدادات", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(10.dp))
-        Text("وضع الاستخدام: مباشر دون تسجيل دخول أو إنشاء حساب.", color = Ink.copy(alpha = .65f), fontSize = 13.sp)
+        Text("وضع الاستخدام: ضيف تلقائيًا — بلا بريد أو كلمة مرور أو حساب مالك.", color = Ink.copy(alpha = .65f), fontSize = 13.sp)
         Spacer(Modifier.height(16.dp))
         Text(
-            "نسخة Android مستقلة: لا تستخدم WebView ولا تفتح الموقع. تُنشأ جلسة مجهولة في الخلفية لتأمين طلبات النماذج السحابية دون مطالبتك بحساب.",
+            "نسخة Android مستقلة: لا تستخدم WebView ولا تفتح الموقع. تُنشأ جلسة ضيف مؤقتة ومشفّرة في الخلفية لعزل المحادثات، ثم يوجّه الخادم الطلب إلى التخصصات المناسبة من فريق الموظفين. لا توجد نماذج محلية على الهاتف.",
             color = Ink.copy(alpha = .55f), fontSize = 12.sp, lineHeight = 19.sp
         )
     }
