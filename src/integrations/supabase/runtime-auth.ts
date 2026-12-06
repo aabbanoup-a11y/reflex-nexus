@@ -16,13 +16,13 @@ export const requireCloudAuth = createMiddleware({ type: "function" }).server(as
   const userClient = createClient<Database>(url, key, {
     global: {
       headers: { Authorization: `Bearer ${token}` },
-      fetch: (input, init) => {
+      fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
         const headers = new Headers(init?.headers);
         if (key.startsWith("sb_") && headers.get("Authorization") === `Bearer ${key}`) headers.delete("Authorization");
         headers.set("apikey", key);
         headers.set("Authorization", `Bearer ${token}`);
         return fetch(input, { ...init, headers });
-      },
+      }) as typeof fetch,
     },
     auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
   });
