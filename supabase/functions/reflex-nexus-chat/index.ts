@@ -234,6 +234,21 @@ Deno.serve(async (req: Request) => {
       ? body.system.trim().slice(0, 8000)
       : "أنت AbanoubAI، مساعد عملي يجيب بلغة المستخدم. كن دقيقًا، صرّح بعدم اليقين، ولا تدّع تنفيذ أي إجراء على الجهاز أو الخدمات ما لم يتم التحقق منه. اطلب موافقة واضحة قبل الإجراءات الخارجية أو التي تغيّر بيانات أو إعدادات.";
 
+    if (body.mode === "single") {
+      const attempts = await Promise.allSettled([
+        cloudflareChat(MODELS.llama, [...history, { role: "user", content: message }], system),
+        cloudflareChat(MODELS.qwen, [...history, { role: "user", content: message }], system),
+      ]);
+      const answers = attempts.flatMap((item) => item.status === "fulfilled" ? [item.value] : []);
+      if (!answers.length) return reply(503, { error: "NO_CLOUD_MODEL_AVAILABLE" });
+      const answer = answers.length === 1 ? answers[0]! : await cloudflareChat(
+        MODELS.llama,
+        [{ role: "user", content: JSON.stringify({ request: message, answers }) }],
+        "ادمج الإجابات في نتيجة واحدة دقيقة ومختصرة. لا تضف ادعاءات غير موجودة في الإجابات.",
+      ).catch(() => answers[0]!);
+      return reply(200, { answer, provider: "cloudflare-single", team: { rosterCount: 0, selectedCount: 0, reviewed: false } });
+    }
+
     try {
       const result = await answerWithTeam(message, history, system);
       return reply(200, result);
