@@ -108,7 +108,8 @@ async function chat(payload) {
     }).join("\n");
     try {
       progress("model-inference", { modelId: id });
-      const answer = await session.prompt(transcript + "\nأجب عن آخر رسالة للمستخدم.", { maxTokens: 420 });
+      const maxTokens = Math.max(32, Math.min(320, Number(payload?.maxTokens || 220)));
+      const answer = await session.prompt(transcript + "\nأجب عن آخر رسالة للمستخدم.", { maxTokens });
       return String(answer || "").trim();
     } finally {
       session.dispose();
