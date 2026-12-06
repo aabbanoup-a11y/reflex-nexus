@@ -62,7 +62,7 @@ export async function runUnifiedChat(message: string, context: RequestAuth, prog
     ? tools.map((tool) => (tool.ok ? "تم التحقق" : "لم ينفذ") + " — " + tool.tool + ": " + tool.text).join("\n\n")
     : execution.clean;
   const team = data?.team && typeof data.team === "object" ? data.team as Record<string, unknown> : {};
-  const warning = typeof team.warning === "string" ? team.warning : "";
+  const warning = typeof team["warning"] === "string" ? String(team["warning"]) : "";
   const modelNames = Array.isArray(data?.models)
     ? data.models.flatMap((item: unknown) => typeof item === "string" ? [item] : item && typeof item === "object" && "model" in item && typeof item.model === "string" ? [item.model] : [])
     : [];
@@ -70,9 +70,9 @@ export async function runUnifiedChat(message: string, context: RequestAuth, prog
     text: resultText || "لم يُرجع التنفيذ نتيجة قابلة للتحقق.",
     tools,
     errors: warning ? [warning] : [],
-    expertCount: typeof team.selectedCount === "number" ? team.selectedCount : 0,
-    rosterAvailable: typeof team.rosterCount === "number" ? team.rosterCount : 0,
-    reviewed: team.reviewed === true,
+    expertCount: typeof team["selectedCount"] === "number" ? Number(team["selectedCount"]) : 0,
+    rosterAvailable: typeof team["rosterCount"] === "number" ? Number(team["rosterCount"]) : 0,
+    reviewed: team["reviewed"] === true,
     models: modelNames,
   };
 }
