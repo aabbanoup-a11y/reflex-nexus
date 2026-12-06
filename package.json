@@ -19,7 +19,8 @@
     "format": "prettier --write .",
     "build:desktop": "node scripts/build-desktop.mjs",
     "desktop:dev": "npm run build:desktop && electron .",
-    "desktop:dist": "npm run build:desktop && electron-builder --win nsis --x64"
+    "desktop:dist": "npm run build:desktop && electron-builder --win nsis --x64",
+    "desktop:smoke": "node scripts/smoke-local-models.mjs"
   },
   "overrides": {
     "rolldown": "1.2.1"
