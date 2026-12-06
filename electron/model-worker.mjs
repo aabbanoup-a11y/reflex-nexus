@@ -9,13 +9,13 @@ const directory = workerData.modelDirectory;
 const catalog = {
   "qwen3-0.6b": {
     file: "Qwen3-0.6B-Q4_K_M.gguf",
-    url: "https://huggingface.co/tensorblock/Qwen_Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf",
-    minimumBytes: 450_000_000,
+    url: "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf",
+    minimumBytes: 390_000_000,
   },
   "qwen3-1.7b": {
     file: "Qwen3-1.7B-Q4_K_M.gguf",
-    url: "https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf",
-    minimumBytes: 1_150_000_000,
+    url: "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf",
+    minimumBytes: 1_080_000_000,
   },
 };
 
