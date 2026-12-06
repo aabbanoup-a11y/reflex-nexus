@@ -148,7 +148,7 @@ export const suggestMemories = createServerFn({ method: "POST" })
     if (!response.ok) throw new Error(`فشل اقتراح الذاكرة (${response.status})`);
     const payload = await response.json() as { result?: { response?: string } };
     try {
-      const parsed = JSON.parse(String(payload.result?.response ?? "{}").replace(/^\`\`\`(?:json)?\s*/i, "").replace(/\s*\`\`\`$/, "")) as { items?: { category: string; content: string }[] };
+      const parsed = JSON.parse(String(payload.result?.response ?? "{}").replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")) as { items?: { category: string; content: string }[] };
       return (parsed.items ?? []).filter((x) => ["preference", "trait", "goal", "habit"].includes(x.category) && x.content).slice(0, 5)
         .map((x) => ({ category: x.category as z.infer<typeof Category>, content: String(x.content).slice(0, 300) }));
     } catch { return []; }
