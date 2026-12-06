@@ -36,6 +36,7 @@ export async function runUnifiedChat(message: string, context: RequestAuth, prog
     id: employee.id,
     department: employee.department_name ?? "عام",
     job_title: employee.role_description ?? employee.mission ?? "متخصص",
+    ai_model: employee.primary_model ?? null,
   }));
   if (!roster.length) throw new Error("لا يوجد موظفون نشطون متاحون لتوجيه الطلب.");
   const transcript = (history.data ?? []).reverse().map((row) =>
