@@ -30,7 +30,18 @@ export async function executeCapability(id: string, rawInput: unknown, context: 
   if (!parsed.success) {
     return failure(id, "failed", "مدخلات الأداة غير صالحة", [...stages, stage("validate", "failed", parsed.error.issues.map((issue) => issue.message).join("؛ ").slice(0, 500))]);
   }
-  const executionContext = (context ?? {}) as { userId?: string; approvedCapabilities?: string[] };
+  const executionContext = (context ?? {}) as { userId?: string; approvedCapabilities?: string[]; claims?: { is_anonymous?: boolean } };
+  const privilegedIntegration = capability.permissions.some((permission) =>
+    permission.startsWith("github:") ||
+    (permission.startsWith("cloudflare:") && permission !== "cloudflare:browser") ||
+    permission.startsWith("supabase:admin")
+  );
+  if (privilegedIntegration && executionContext.claims?.is_anonymous === true) {
+    return failure(id, "failed", "هذا التكامل يستخدم مفاتيح خادم خاصة؛ جلسة الضيف العامة لا تملك صلاحية الوصول. يلزم ربط هذا الجهاز ومنحه إذنًا محددًا أولًا.", [...stages, stage("validate", "failed", "الجهاز غير مربوط بصلاحية تكامل خاصة")]);
+  }
+  if (privilegedIntegration && !executionContext.approvedCapabilities?.includes(id)) {
+    return failure(id, "failed", "يلزم منح موافقة صريحة ومحددة لهذا التكامل قبل التنفيذ.", [...stages, stage("validate", "failed", "موافقة التكامل غير موجودة")]);
+  }
   if (!executionContext.userId) {
     return failure(id, "failed", "مطلوب حساب مصادق عليه لتنفيذ القدرة", [...stages, stage("validate", "failed", "لا توجد هوية مستخدم")]);
   }
