@@ -6,6 +6,6 @@ export const getUnifiedHistory = createServerFn({ method: "GET" }).middleware([r
   return (data ?? []).reverse();
 });
 export const getWorkspaceAccess = createServerFn({ method: "GET" }).middleware([requireCloudAuth]).handler(async ({ context }) => {
-  const { data, error } = await context.supabase.rpc("has_role", { _user_id: context.userId, _role: "admin" });
+  const { data, error } = await context.supabase.rpc("has_role", { _user_id: context.userId, _role: "owner" });
   return { admin: !error && data === true };
 });
