@@ -119,7 +119,6 @@
     },
     "files": [
       "electron/**/*",
-      ".output/**/*",
       "package.json"
     ],
     "extraResources": [
