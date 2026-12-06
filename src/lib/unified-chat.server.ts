@@ -48,15 +48,15 @@ export async function runUnifiedChat(message: string, context: RequestAuth, prog
     progress,
     plan: async (request, team) => {
       const output = await modelText(context,
-        "أنت المنسق. اختر صفرًا إلى ثلاثة معرفات من الموظفين الموجودين فقط، حسب التخصص اللازم. لا تستخدم كل الفريق. أخرج JSON فقط: {\\"experts\\":[\\"id\\"],\\"review\\":false}. اجعل review=true للطلبات التي تحتاج تدقيقًا أو تخصصات يحتمل تعارضها.",
+        "أنت المنسق. اختر صفرًا إلى ثلاثة معرفات من الموظفين الموجودين فقط، حسب التخصص اللازم. لا تستخدم كل الفريق. أخرج JSON فقط: {\"experts\":[\"id\"],\"review\":false}. اجعل review=true للطلبات التي تحتاج تدقيقًا أو تخصصات يحتمل تعارضها.",
         request + "\nالفريق المتاح:\n" + JSON.stringify(team.map(({ id, department, job_title }) => ({ id, department, job_title })))
       );
-      return JSON.parse(output.replace(/^```(?:json)?\\s*/i, "").replace(/\\s*```$/, ""));
+      return JSON.parse(output.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
     },
     ask: (expert) => modelText(context, noTools + "\nتخصصك: " + expert.department + " / " + expert.job_title + ". النموذج المستخدم منسق موحد؛ لا تدّع استخدام نموذج الموظف غير المتحقق منه.", shared),
     review: (_request, responses) => modelText(context, noTools + " راجع الآراء التالية وحدد التعارض الحقيقي وحله بالدليل أو صرّح بعدم اليقين.", shared + "\n" + responses.join("\n\n")),
     synthesize: (_request, responses, errors) => modelText(context,
-      "أنت AbanoubAI. اعرض جوابًا عربيًا موحدًا، أزل التكرار وعالج التعارضات، لا تعرض قائمة الموظفين. لا تدّع تنفيذ أي أداة قبل نتيجتها. اطلب الأدوات بصيغة [[CAPABILITY:tool.id|{\\"key\\":\\"value\\"}]] في سطر مستقل. الحساسة تحتاج موافقة المستخدم وليس موافقة النموذج. الأدوات المتاحة فعليًا: " + JSON.stringify(discoverCapabilities()),
+      "أنت AbanoubAI. اعرض جوابًا عربيًا موحدًا، أزل التكرار وعالج التعارضات، لا تعرض قائمة الموظفين. لا تدّع تنفيذ أي أداة قبل نتيجتها. اطلب الأدوات بصيغة [[CAPABILITY:tool.id|{\"key\":\"value\"}]] في سطر مستقل. الحساسة تحتاج موافقة المستخدم وليس موافقة النموذج. الأدوات المتاحة فعليًا: " + JSON.stringify(discoverCapabilities()),
       shared + "\nآراء داخلية:\n" + responses.join("\n\n") + "\nالقيود: " + errors.join("؛ ")
     ),
   });
