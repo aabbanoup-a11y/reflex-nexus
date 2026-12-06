@@ -19,7 +19,7 @@ const streamEvent = z.object({ type: z.enum(["progress", "result", "error"]), st
 const LOCAL_MODELS = ["local/Llama-3.2-1B-Instruct-q4f16_1-MLC", "local/Qwen2.5-0.5B-Instruct-q4f16_1-MLC"];
 
 export function UnifiedChat() {
-  const { user, ready } = useAuth();
+  const { user, ready, authError } = useAuth();
   const queryClient = useQueryClient();
   const historyFn = useServerFn(getUnifiedHistory);
   const memoryFn = useServerFn(getMemoryState);
@@ -131,6 +131,7 @@ export function UnifiedChat() {
       <div ref={bottom} />
     </section>
     {notice && <p role="status" className="mb-3 flex items-start gap-2 text-sm text-muted-foreground"><AlertCircle className="mt-0.5 size-4 shrink-0" />{notice}</p>}
-    {!user && ready ? <div className="border-t border-border py-4 text-center"><Button asChild><Link to="/auth">سجّل الدخول لبدء محادثتك</Link></Button></div> : <form className="sticky bottom-0 flex items-end gap-2 border-t border-border bg-background py-3" onSubmit={(event) => { event.preventDefault(); void send(); }}><Textarea aria-label="رسالتك إلى AbanoubAI" placeholder="اكتب رسالتك…" value={input} disabled={!ready || busy !== ""} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} className="max-h-40 min-h-14 flex-1 resize-none" /><Button type="submit" size="icon" className="size-12 shrink-0" disabled={!input.trim() || Boolean(busy) || !user} aria-label="إرسال الرسالة" title="إرسال"><Send className="size-5" /></Button></form>}
+    {authError && ready && !user && <p role="alert" className="border-t border-border py-3 text-sm text-destructive">تعذر بدء الاستخدام المباشر: {authError}. تحقق من تفعيل Anonymous Sign-ins في إعدادات Supabase.</p>}
+    <form className="sticky bottom-0 flex items-end gap-2 border-t border-border bg-background py-3" onSubmit={(event) => { event.preventDefault(); void send(); }}><Textarea aria-label="رسالتك إلى AbanoubAI" placeholder="اكتب رسالتك…" value={input} disabled={!ready || busy !== "" || !user} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} className="max-h-40 min-h-14 flex-1 resize-none" /><Button type="submit" size="icon" className="size-12 shrink-0" disabled={!input.trim() || Boolean(busy) || !user} aria-label="إرسال الرسالة" title="إرسال"><Send className="size-5" /></Button></form>
   </main>;
 }
