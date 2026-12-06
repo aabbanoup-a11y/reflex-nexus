@@ -20,16 +20,16 @@ export async function authenticateRequest(request: Request): Promise<RequestAuth
   const supabase = createClient<Database>(url, key, {
     global: {
       headers: { Authorization: `Bearer ${accessToken}` },
-      fetch: (input, init) => {
+      fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
         const headers = new Headers(init?.headers);
         if (key.startsWith("sb_") && headers.get("Authorization") === `Bearer ${key}`) headers.delete("Authorization");
         headers.set("apikey", key);
         headers.set("Authorization", `Bearer ${accessToken}`);
         return fetch(input, { ...init, headers });
-      },
+      }) as typeof fetch,
     },
     auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
-  });
+  }) as unknown as SupabaseClient<Database>;
   const { data, error } = await supabase.auth.getUser(accessToken);
   if (error || !data.user) throw new Error("Unauthorized");
   return { supabase, userId: data.user.id, claims: data.user, accessToken };
