@@ -140,6 +140,6 @@ jobs:
         with:
           deno-version: v2.x
       - name: Type-check agent-control
-        run: deno check --node-modules-dir=auto supabase/functions/agent-control/index.ts
+        run: deno check --no-config --no-lock supabase/functions/agent-control/index.ts
       - name: Type-check independent cloud chat
-        run: deno check --node-modules-dir=auto supabase/functions/reflex-nexus-chat/index.ts
+        run: deno check --no-config --no-lock supabase/functions/reflex-nexus-chat/index.ts
