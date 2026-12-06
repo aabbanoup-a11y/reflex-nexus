@@ -65,12 +65,29 @@ fun NativeWorkspaceScreen() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val auth = remember { NativeAuthClient(context.applicationContext) }
     var signedIn by remember { mutableStateOf(auth.isSignedIn()) }
+    var startupError by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf("المحادثة") }
+    LaunchedEffect(Unit) {
+        if (!signedIn) {
+            runCatching { auth.ensureAnonymousSession() }
+                .onSuccess { signedIn = true }
+                .onFailure { startupError = it.message ?: "تعذر بدء جلسة الاستخدام." }
+        }
+    }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
     if (!signedIn) {
-        NativeLoginScreen(auth) { signedIn = true }
+        Column(Modifier.fillMaxSize().background(Color(0xFF0D0D10)).padding(24.dp), verticalArrangement = Arrangement.Center) {
+            Text("A / ABANOUBAI", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(16.dp))
+            if (startupError.isBlank()) CircularProgressIndicator(color = Gold)
+            Text(if (startupError.isBlank()) "جارٍ تجهيز مساحة الاستخدام…" else startupError, color = Ink, fontSize = 14.sp)
+            if (startupError.isNotBlank()) {
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(onClick = { startupError = ""; scope.launch { runCatching { auth.ensureAnonymousSession() }.onSuccess { signedIn = true }.onFailure { startupError = it.message ?: "تعذر بدء الجلسة." } } }) { Text("إعادة المحاولة") }
+            }
+        }
         return
     }
 
@@ -108,7 +125,7 @@ fun NativeWorkspaceScreen() {
                         )
                     }
                     Spacer(Modifier.weight(1f))
-                    Text(auth.email(), color = Ink.copy(alpha = .65f), fontSize = 11.sp)
+                    Text("استخدام مباشر — دون حساب", color = Ink.copy(alpha = .65f), fontSize = 11.sp)
                 }
             }
         }
@@ -351,15 +368,10 @@ private fun NativeSettingsScreen(auth: NativeAuthClient, onSignedOut: () -> Unit
     Column(Modifier.fillMaxSize().padding(20.dp)) {
         Text("الإعدادات", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(10.dp))
-        Text("الحساب: ${auth.email()}", color = Ink.copy(alpha = .65f), fontSize = 13.sp)
-        Spacer(Modifier.height(20.dp))
-        OutlinedButton(onClick = {
-            auth.signOut()
-            onSignedOut()
-        }) { Text("تسجيل الخروج") }
+        Text("وضع الاستخدام: مباشر دون تسجيل دخول أو إنشاء حساب.", color = Ink.copy(alpha = .65f), fontSize = 13.sp)
         Spacer(Modifier.height(16.dp))
         Text(
-            "نسخة Android مستقلة: لا تستخدم WebView ولا تفتح الموقع. تسجيل الدخول والجلسة والمحادثة تتم عبر واجهات Supabase مباشرة.",
+            "نسخة Android مستقلة: لا تستخدم WebView ولا تفتح الموقع. تُنشأ جلسة مجهولة في الخلفية لتأمين طلبات النماذج السحابية دون مطالبتك بحساب.",
             color = Ink.copy(alpha = .55f), fontSize = 12.sp, lineHeight = 19.sp
         )
     }
