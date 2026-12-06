@@ -20,7 +20,7 @@ function workerRequest(type, payload = {}) {
     const timeout = setTimeout(() => {
       pending.delete(id);
       reject(new Error("انتهت مهلة تشغيل النموذج المحلي."));
-    }, 15 * 60 * 1000);
+    }, 60 * 60 * 1000);
     pending.set(id, { resolve, reject, timeout });
     modelWorker.postMessage({ id, type, payload });
   });
