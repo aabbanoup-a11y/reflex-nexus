@@ -89,7 +89,7 @@ jobs:
 
   autonomous-merge:
     name: Merge tested update automatically
-    needs: [web, android]
+    needs: [web, android, edge-functions]
     if: success() && github.ref == 'refs/heads/agent-autonomous-integrations-20261112'
     runs-on: ubuntu-latest
     steps:
@@ -106,19 +106,6 @@ jobs:
           APK="$(find release-assets -type f -name '*.apk' | head -n 1)"
           test -n "$APK"
           gh release create "agent-build-${GITHUB_RUN_NUMBER}" "$APK" --repo "$GH_REPO" --target "$GITHUB_SHA" --title "AbanoubAI Android test build ${GITHUB_RUN_NUMBER}" --notes "Built from ${GITHUB_SHA}. Web tests, lint, web build, and Android APK build all passed."
-      - name: Create or reuse pull request and merge after successful tests
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          HEAD_BRANCH: ${{ github.ref_name }}
-        run: |
-          PR_NUMBER="$(gh pr view "$HEAD_BRANCH" --json number --jq .number 2>/dev/null || true)"
-          if [ -z "$PR_NUMBER" ]; then
-            PR_URL="$(gh pr create --base main --head "$HEAD_BRANCH" --title "AbanoubAI autonomous tested update" --body "Automated update. Web tests, lint, production build, and Android APK build all passed before merge.")"
-            PR_NUMBER="${PR_URL##*/}"
-          fi
-          gh pr ready "$PR_NUMBER" || true
-          gh pr merge "$PR_NUMBER" --squash --delete-branch
 
   edge-functions:
     name: Supabase Edge Function type check
@@ -131,3 +118,5 @@ jobs:
           deno-version: v2.x
       - name: Type-check agent-control
         run: deno check --node-modules-dir=auto supabase/functions/agent-control/index.ts
+      - name: Type-check independent cloud chat
+        run: deno check --node-modules-dir=auto supabase/functions/reflex-nexus-chat/index.ts
