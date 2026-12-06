@@ -169,8 +169,16 @@ class NativeAuthClient(context: Context) {
                 if (response.code == 401) store.clear()
                 throw IllegalStateException(data.optString("error", "تعذر الاتصال بالمساعد السحابي (${response.code})."))
             }
-            data.optString("answer").takeIf { it.isNotBlank() }
+            val answer = data.optString("answer").takeIf { it.isNotBlank() }
                 ?: throw IllegalStateException("وصل رد فارغ من النموذج.")
+            val team = data.optJSONObject("team")
+            val rosterCount = team?.optInt("rosterCount", 0) ?: 0
+            val selectedCount = team?.optInt("selectedCount", 0) ?: 0
+            if (rosterCount > 0 && selectedCount > 0) {
+                "تم توجيه طلبك إلى $selectedCount تخصصات من فريق يضم $rosterCount موظفًا.\n\n$answer"
+            } else {
+                answer
+            }
         }
     }
 
