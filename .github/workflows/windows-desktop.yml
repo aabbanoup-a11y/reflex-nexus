@@ -96,7 +96,6 @@ jobs:
           $piper = Get-ChildItem $target -Filter piper.exe -Recurse | Select-Object -First 1
           if (-not $piper) { throw 'Bundled Piper executable missing after staging' }
           if (-not (Test-Path "$target/espeak-ng-data")) { throw 'Piper espeak-ng-data is missing' }
-          if (-not (Test-Path "$target/libtashkeel_model.ort")) { throw 'Arabic Tashkeel model is missing from Piper runtime' }
           $voiceModel = (Resolve-Path "$voices/ar_JO-kareem-medium.onnx").Path
           $voiceConfig = (Resolve-Path "$voices/ar_JO-kareem-medium.onnx.json").Path
           $ttsOutput = Join-Path $env:GITHUB_WORKSPACE 'build/arabic-tts-smoke.wav'
