@@ -101,8 +101,11 @@ jobs:
           Invoke-WebRequest -Uri "$base/ar_JO-kareem-medium.onnx.json" -OutFile "$voices/ar_JO-kareem-medium.onnx.json"
           $piper = Get-ChildItem $target -Filter piper.exe -Recurse | Select-Object -First 1
           if (-not $piper) { throw 'Bundled Piper executable missing after staging' }
+          $voiceModel = (Resolve-Path "$voices/ar_JO-kareem-medium.onnx").Path
+          $voiceConfig = (Resolve-Path "$voices/ar_JO-kareem-medium.onnx.json").Path
+          $ttsOutput = Join-Path $env:GITHUB_WORKSPACE 'build/arabic-tts-smoke.wav'
           Push-Location $piper.DirectoryName
-          'هذا اختبار صوت عربي محلي من أبنوب ايه آي.' | & $piper.FullName --model "$((Resolve-Path $voices/ar_JO-kareem-medium.onnx).Path)" --config "$((Resolve-Path $voices/ar_JO-kareem-medium.onnx.json).Path)" --output_file "$((Join-Path (Get-Location).Path '../../../../../build/arabic-tts-smoke.wav'))"
+          'هذا اختبار صوت عربي محلي من أبنوب ايه آي.' | & $piper.FullName --model $voiceModel --config $voiceConfig --output_file $ttsOutput
           Pop-Location
           if (-not (Test-Path 'build/arabic-tts-smoke.wav') -or (Get-Item 'build/arabic-tts-smoke.wav').Length -lt 10000) { throw 'Arabic Piper synthesis smoke test failed' }
           Write-Host 'PASS Arabic offline speech synthesis'
