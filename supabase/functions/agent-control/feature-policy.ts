@@ -25,11 +25,11 @@ function readBooleanSetting(
 ): boolean {
   const matches = rows.filter(
     (row) => row !== null && typeof row === "object" &&
-      !Array.isArray(row) && (row as Record<string, unknown>).key === key,
+      !Array.isArray(row) && (row as Record<string, unknown>)["key"] === key,
   );
   if (matches.length !== 1) return fallback;
 
-  const value = (matches[0] as Record<string, unknown>).value;
+  const value = (matches[0] as Record<string, unknown>)["value"];
   if (value === true || value === "true") return true;
   if (value === false || value === "false") return false;
   return fallback;
@@ -76,7 +76,7 @@ export function isExternalWriteAction(
   if (action === "github.read" || action === "supabase.read") return false;
   if (action.startsWith("github.")) return true;
   if (action === "cloudflare.request") {
-    return String(input.method ?? "GET").toUpperCase() !== "GET";
+    return String(input["method"] ?? "GET").toUpperCase() !== "GET";
   }
   if (action.startsWith("supabase.")) return true;
   return false;
@@ -140,7 +140,7 @@ export function serviceRoleHeaders(
     !serviceRoleKey.startsWith("sb_secret_") &&
     !serviceRoleKey.startsWith("sb_publishable_")
   ) {
-    headers.Authorization = `Bearer ${serviceRoleKey}`;
+    headers["Authorization"] = `Bearer ${serviceRoleKey}`;
   }
   return headers;
 }
