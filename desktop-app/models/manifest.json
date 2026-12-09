@@ -28,10 +28,9 @@
       "revision": "7bcae0bc7b0606f1e948f8cdb31b98a2c10635db",
       "file": "Qwen_Qwen3-0.6B-Q4_K_M.gguf",
       "bytes": 484220320,
-      "sha256": "4c42fc7355a3c2df336e365cfdb3462ca41e34ca",
       "license": "Apache-2.0",
       "download_mode": "on-demand; not bundled in offline installer"
     }
   ],
-  "update_policy": "Core Qwen2.5 and Llama models remain bundled for offline first launch. Qwen3 is optional, commit-pinned, SHA-256 verified, downloaded on demand, and used only as a fallback to avoid extra concurrent RAM pressure."
+  "update_policy": "Core Qwen2.5 and Llama models remain bundled for offline first launch. Qwen3 is optional, commit-pinned, size-checked, downloaded on demand, and used only as a fallback to avoid extra concurrent RAM pressure. The installer records the computed SHA-256 locally after download."
 }
