@@ -111,6 +111,7 @@ fn seed_offline_assets(app: &AppHandle) -> Result<(), String> {
             let source = bundled_models.join(model.filename);
             if source.metadata().map(|m| m.len() == model.bytes).unwrap_or(false) {
                 let temp = destination.with_extension("gguf.seed");
+                if destination.exists() { fs::remove_file(&destination).map_err(|e| format!("تعذر استبدال ملف النموذج المحلي: {e}"))?; }
                 fs::copy(&source, &temp).map_err(|e| format!("تعذر تجهيز النموذج المحلي {}: {e}", model.name))?;
                 fs::rename(&temp, &destination).map_err(|e| format!("تعذر تثبيت النموذج المحلي {}: {e}", model.name))?;
             }
@@ -121,6 +122,7 @@ fn seed_offline_assets(app: &AppHandle) -> Result<(), String> {
     let whisper_ready = whisper_destination.metadata().map(|m| m.len() > 50_000_000).unwrap_or(false);
     if !whisper_ready && whisper_source.metadata().map(|m| m.len() > 50_000_000).unwrap_or(false) {
         let temp = base.join("ggml-tiny.bin.seed");
+        if whisper_destination.exists() { fs::remove_file(&whisper_destination).map_err(|e| format!("تعذر استبدال نموذج الاستماع المحلي: {e}"))?; }
         fs::copy(&whisper_source, &temp).map_err(|e| format!("تعذر تجهيز نموذج الاستماع المحلي: {e}"))?;
         fs::rename(&temp, &whisper_destination).map_err(|e| format!("تعذر تثبيت نموذج الاستماع المحلي: {e}"))?;
     }
@@ -648,7 +650,8 @@ fn get_local_status(app: AppHandle, state: State<'_, RuntimeState>) -> Result<se
     let feedback:i64=conn.query_row("SELECT COUNT(*) FROM feedback",[],|r|r.get(0)).map_err(|e|e.to_string())?;
     let active=state.children.lock().map_err(|e|e.to_string())?.keys().cloned().collect::<Vec<_>>();
     let installed=MODELS.iter().filter(|m|model_path(&dir,m).metadata().map(|x|x.len()==m.bytes).unwrap_or(false)).count();
-    Ok(serde_json::json!({"offline_database":"ready","installed_models":installed,"active_models":active,"memories":memories,"feedback_records":feedback,"auto_memory":true,"auto_training":false,"improvement":"local memory extraction + feedback + retrieval; model weights remain unchanged"}))
+    let whisper_model_installed=dir.join("ggml-tiny.bin").metadata().map(|m|m.len()>50_000_000).unwrap_or(false);
+    Ok(serde_json::json!({"offline_database":"ready","installed_models":installed,"active_models":active,"whisper_model_installed":whisper_model_installed,"memories":memories,"feedback_records":feedback,"auto_memory":true,"auto_training":false,"improvement":"local memory extraction + feedback + retrieval; model weights remain unchanged"}))
 }
 
 #[tauri::command]
