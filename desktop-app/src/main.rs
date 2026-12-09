@@ -11,7 +11,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::Mutex,
     time::Duration,
-    io::Read,
+    io::{Read, Write},
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::{io::AsyncWriteExt, time::sleep};
@@ -409,6 +409,36 @@ async fn extract_attachment(app: AppHandle, filename: String, encoded: String) -
 }
 
 #[tauri::command]
+async fn synthesize_speech(app: AppHandle, text: String) -> Result<String,String> {
+    use base64::Engine;
+    let value=text.trim();
+    if value.is_empty() || value.chars().count()>12000 { return Err("النص الصوتي فارغ أو أطول من الحد المسموح".into()); }
+    let resource=app.path().resource_dir().map_err(|e|e.to_string())?;
+    let root=resource.join("binaries").join("piper");
+    let exe=[root.join("runtime").join("piper.exe"),root.join("runtime").join("piper").join("piper.exe")].into_iter().find(|p|p.exists()).ok_or_else(||"محرك النطق العربي المحلي غير موجود".to_string())?;
+    let voices=root.join("voices");
+    let model=voices.join("ar_JO-kareem-medium.onnx");
+    let config=voices.join("ar_JO-kareem-medium.onnx.json");
+    if !model.exists() || !config.exists() { return Err("ملفات الصوت العربي المحلي غير موجودة في الحزمة".into()); }
+    let (_,dir)=app_dirs(&app)?;
+    let output=dir.join(format!("speech-{}.wav",std::process::id()));
+    let text=value.to_string();
+    let wav=output.clone();
+    let bytes=tokio::task::spawn_blocking(move || {
+        let mut child=Command::new(exe).arg("--model").arg(model).arg("--config").arg(config).arg("--output_file").arg(&wav)
+            .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e|format!("تعذر تشغيل النطق العربي: {e}"))?;
+        if let Some(mut stdin)=child.stdin.take() { stdin.write_all(text.as_bytes()).map_err(|e|e.to_string())?; }
+        let result=child.wait_with_output().map_err(|e|e.to_string())?;
+        if !result.status.success() { return Err(format!("فشل توليد الصوت العربي: {}",String::from_utf8_lossy(&result.stderr).chars().take(400).collect::<String>())); }
+        let data=fs::read(&wav).map_err(|e|format!("لم يتم إنشاء ملف صوت: {e}"))?;
+        let _=fs::remove_file(&wav);
+        if data.len()<44 { return Err("ملف الصوت الناتج غير صالح".into()); }
+        Ok(data)
+    }).await.map_err(|e|e.to_string())??;
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+#[tauri::command]
 async fn download_voice_model(app: AppHandle) -> Result<(), String> {
     let (_, dir) = app_dirs(&app)?;
     let final_path = dir.join("ggml-tiny.bin");
@@ -608,7 +638,7 @@ fn main() {
             Ok(())
         })
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,extract_attachment,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,save_feedback,get_local_status,stop_local_model,check_updates])
+        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,save_feedback,get_local_status,stop_local_model,check_updates])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
