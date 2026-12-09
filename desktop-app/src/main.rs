@@ -337,7 +337,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
 #[tauri::command]
 async fn extract_attachment(app: AppHandle, filename: String, encoded: String) -> Result<String,String> {
     use base64::Engine;
-    if encoded.len()>30_000_000 { return Err("الملف أكبر من الحد المحلي الحالي (22MB تقريبًا)".into()); }
+    if encoded.len()>80_000_000 { return Err("الملف أكبر من الحد المحلي الحالي (60MB تقريبًا)".into()); }
     let bytes=base64::engine::general_purpose::STANDARD.decode(encoded).map_err(|_|"بيانات الملف غير صالحة".to_string())?;
     let lower=filename.to_lowercase();
     let extracted=if lower.ends_with(".pdf") {
