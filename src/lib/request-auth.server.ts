@@ -16,7 +16,7 @@ export async function authenticateRequest(request: Request): Promise<RequestAuth
   if (!accessToken) throw new Error("Unauthorized");
   const url = process.env["SUPABASE_URL"];
   const key = process.env["SUPABASE_PUBLISHABLE_KEY"];
-  if (!url || !key) throw new Error("Supabase server environment is not configured");
+  if (!url || !key) throw new Error("Lovable Cloud connection is not configured");
   const supabase = createClient<Database>(url, key, {
     global: {
       headers: { Authorization: `Bearer ${accessToken}` },
