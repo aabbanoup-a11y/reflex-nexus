@@ -93,6 +93,25 @@ jobs:
           Invoke-WebRequest -Uri 'https://github.com/tesseract-ocr/tessdata_fast/raw/main/ara.traineddata' -OutFile "$target/tessdata/ara.traineddata"
           if (-not (Test-Path "$target/tessdata/eng.traineddata")) { throw 'English OCR data missing' }
           Get-Item "$target/tesseract.exe","$target/tessdata/ara.traineddata" | Format-Table Name,Length
+      - name: Smoke-test offline OCR and FFmpeg runtimes
+        shell: pwsh
+        run: |
+          $tess = 'desktop-app/binaries/tesseract/tesseract.exe'
+          $langs = & $tess --list-langs 2>&1 | Out-String
+          if ($langs -notmatch 'ara' -or $langs -notmatch 'eng') { throw 'Arabic and English Tesseract language packs are required' }
+          & desktop-app/binaries/ffmpeg.exe -version | Select-Object -First 1
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg runtime smoke test failed' }
+          Add-Type -AssemblyName System.Drawing
+          $bitmap = New-Object System.Drawing.Bitmap 1000,180
+          $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+          $graphics.Clear([System.Drawing.Color]::White)
+          $font = New-Object System.Drawing.Font('Arial',42)
+          $graphics.DrawString('ABANOUBAI OCR TEST',[System.Drawing.Font], [System.Drawing.Brushes]::Black, 20, 45)
+          $bitmap.Save('build/ocr-smoke.png',[System.Drawing.Imaging.ImageFormat]::Png)
+          $graphics.Dispose(); $bitmap.Dispose(); $font.Dispose()
+          $ocr = & $tess 'build/ocr-smoke.png' stdout -l eng --psm 6
+          if ($ocr -notmatch 'ABANOUBAI') { throw "OCR smoke test failed: $ocr" }
+          Write-Host 'PASS bundled OCR and FFmpeg runtimes'
       - name: Download and smoke-test both local models concurrently on CPU
         shell: pwsh
         run: |
