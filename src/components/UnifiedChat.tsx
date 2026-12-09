@@ -87,7 +87,7 @@ export function UnifiedChat() {
     setInput("");
     setNotice("");
     setBusy(pendingFiles.length ? "رفع المرفقات وحفظ الرسالة" : "حفظ الرسالة وبدء التنسيق");
-    const displayMessage = [message, ...pendingFiles.map((file) => `📎 ${file.name}`)].filter(Boolean).join("\\n");
+    const displayMessage = [message, ...pendingFiles.map((file) => `📎 ${file.name}`)].filter(Boolean).join("\n");
     const request = push("me", displayMessage);
     let usedLocalFallback = false;
     try {
@@ -118,7 +118,7 @@ export function UnifiedChat() {
       const response = await fetch("/api/public/unified-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session.access_token}` },
-        body: JSON.stringify({ id: request.id, message, attachments: uploaded }),
+        body: JSON.stringify({ id: request.id, message: message || pendingFiles.map((file) => file.name).join(", "), attachments: uploaded }),
       });
       if (!response.ok || !response.body) {
         const result = await response.json().catch(() => ({})) as { error?: string };
@@ -133,10 +133,10 @@ export function UnifiedChat() {
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
-        const frames = buffer.split("\\n\\n");
+        const frames = buffer.split("\n\n");
         buffer = frames.pop() ?? "";
         for (const frame of frames) {
-          const line = frame.split("\\n").find((item) => item.startsWith("data: "));
+          const line = frame.split("\n").find((item) => item.startsWith("data: "));
           if (!line) continue;
           const event = streamEvent.parse(JSON.parse(line.slice(6)));
           if (event.type === "progress") setBusy(event.stage ?? "التنسيق");
