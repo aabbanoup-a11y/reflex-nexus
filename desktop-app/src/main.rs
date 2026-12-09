@@ -90,6 +90,39 @@ struct ChatReply {
 #[derive(Serialize)]
 struct MemoryItem { id: i64, content: String, source: String, created_at: String }
 
+/// Deterministic guard applied at every memory write boundary. Prompt instructions alone
+/// are not a security boundary: auto-extraction, manual edits and imports use this too.
+fn is_sensitive_memory(value: &str) -> bool {
+    let lower = value.to_lowercase();
+    let markers = [
+        "password", "passphrase", "api key", "api_key", "secret key", "private key",
+        "access token", "refresh token", "bearer ", "client secret", "كلمة المرور",
+        "كلمه المرور", "الرقم السري", "مفتاح api", "مفتاح سري", "مفتاح خاص",
+        "رمز الدخول", "رمز التحقق", "كود التحقق", "رقم الهاتف", "رقم التليفون",
+        "عنوان المنزل", "عنوان البيت", "بطاقة الائتمان", "رقم البطاقة",
+        "diagnosis", "medical record", "medical condition", "تشخيص طبي", "سجل طبي",
+    ];
+    if markers.iter().any(|marker| lower.contains(marker)) {
+        return true;
+    }
+    // Reject recognizable credential prefixes even when the user did not label them.
+    let prefixes = ["sk-proj-", "sk-live-", "sk-", "ghp_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "AIza", "-----begin private key-----", "eyj"];
+    if prefixes.iter().any(|prefix| lower.contains(prefix)) {
+        return true;
+    }
+    // Avoid persisting likely phone/card/account numbers embedded in a memory.
+    let mut consecutive_digits = 0usize;
+    for ch in value.chars() {
+        if ch.is_ascii_digit() {
+            consecutive_digits += 1;
+            if consecutive_digits >= 10 { return true; }
+        } else if !matches!(ch, ' ' | '-' | '+' | '(' | ')') {
+            consecutive_digits = 0;
+        }
+    }
+    false
+}
+
 #[derive(Serialize)]
 struct ScheduledTask { id: i64, title: String, due_at: i64, repeat_seconds: i64, enabled: bool, last_fired: Option<i64> }
 
@@ -528,8 +561,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
             for item in items.into_iter().take(3) {
                 let value = item.trim();
                 if value.chars().count() < 12 || value.chars().count() > 300 { continue; }
-                let lower = value.to_lowercase();
-                if ["password","token","api key","كلمة المرور","مفتاح api","رقم الهاتف","عنوان المنزل"].iter().any(|x| lower.contains(x)) { continue; }
+                if is_sensitive_memory(value) { continue; }
                 let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM memories WHERE content=?1)",[value],|r|r.get(0)).unwrap_or(false);
                 if !exists {
                     conn.execute("INSERT INTO memories(content,source) VALUES(?1,'auto-model')",[value]).map_err(|e|e.to_string())?;
@@ -747,6 +779,7 @@ fn list_memories(app: AppHandle) -> Result<Vec<MemoryItem>, String> {
 fn update_memory(app: AppHandle, id: i64, content: String) -> Result<(), String> {
     let value=content.trim();
     if value.is_empty() || value.chars().count()>1000 { return Err("الذاكرة يجب أن تكون بين حرف واحد و1000 حرف".into()); }
+    if is_sensitive_memory(value) { return Err("لا يمكن حفظ كلمات المرور أو مفاتيح API أو الرموز السرية أو البيانات الشخصية الحساسة في الذاكرة.".into()); }
     let conn=db(&app)?;
     let changed=conn.execute("UPDATE memories SET content=?1 WHERE id=?2",params![value,id]).map_err(|e|e.to_string())?;
     if changed==0 { return Err("الذاكرة غير موجودة".into()); }
@@ -789,6 +822,7 @@ fn import_memories(app: AppHandle, backup_json: String) -> Result<usize, String>
     if backup.memories.len() > 100_000 { return Err("عدد الذكريات يتجاوز الحد المسموح".into()); }
     for item in &backup.memories {
         if item.content.trim().is_empty() || item.content.chars().count() > 1000 { return Err("تحتوي النسخة على ذاكرة فارغة أو أطول من 1000 حرف".into()); }
+        if is_sensitive_memory(&item.content) { return Err("تحتوي النسخة الاحتياطية على بيانات حساسة لا يسمح باستيرادها إلى الذاكرة.".into()); }
     }
     let mut conn = db(&app)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
@@ -805,6 +839,7 @@ fn import_memories(app: AppHandle, backup_json: String) -> Result<usize, String>
 fn save_memory(app: AppHandle, content: String) -> Result<(), String> {
     let value=content.trim();
     if value.is_empty() || value.chars().count()>1000 { return Err("الذاكرة يجب أن تكون بين حرف واحد و1000 حرف".into()); }
+    if is_sensitive_memory(value) { return Err("لا يمكن حفظ كلمات المرور أو مفاتيح API أو الرموز السرية أو البيانات الشخصية الحساسة في الذاكرة.".into()); }
     let conn=db(&app)?;
     conn.execute("INSERT INTO memories(content) VALUES(?1)",[value]).map_err(|e|e.to_string())?;
     conn.execute("INSERT INTO memory_search(content) VALUES(?1)",[value]).map_err(|e|e.to_string())?;
@@ -949,4 +984,30 @@ fn main() {
                 stop_child(&app_handle.state::<RuntimeState>());
             }
         });
+}
+
+#[cfg(test)]
+mod memory_safety_tests {
+    use super::is_sensitive_memory;
+
+    #[test]
+    fn rejects_labeled_credentials_and_secret_prefixes() {
+        for value in [
+            "API key: sk-proj-example",
+            "password = example123",
+            "Bearer eyJhbGciOiJIUzI1NiJ9",
+            "GitHub token ghp_example123",
+            "مفتاح API الخاص بي",
+            "كلمة المرور للحساب",
+        ] {
+            assert!(is_sensitive_memory(value), "should reject: {value}");
+        }
+    }
+
+    #[test]
+    fn rejects_long_digit_sequences_but_keeps_normal_learning_facts() {
+        assert!(is_sensitive_memory("phone number 201234567890"));
+        assert!(!is_sensitive_memory("I prefer short English lessons every day."));
+        assert!(!is_sensitive_memory("The project uses Qwen 0.5B and Llama 1B."));
+    }
 }
