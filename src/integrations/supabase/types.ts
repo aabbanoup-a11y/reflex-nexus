@@ -261,44 +261,106 @@ export type Database = {
       }
       employees: {
         Row: {
-          ai_model: string | null
-          code: string
-          created_at: string
-          department: string
-          email: string
-          full_name: string
-          hired_at: string
           id: string
-          job_title: string
-          phone: string
-          status: string
+          code: string | null
+          name: string
+          department_id: string | null
+          department_name: string | null
+          role_description: string | null
+          mission: string | null
+          skills: string[]
+          sop_refs: string[]
+          primary_model: string | null
+          fallback_models: string[]
+          task_class: string | null
+          max_cost_policy: string | null
+          data_sensitivity: string | null
+          tool_permissions: string[]
+          review_policy: string | null
+          manager: string | null
+          reviewer: string | null
+          kpis: string[]
+          evaluation_tests: string[]
+          quality_score: number | null
+          failure_history: string | null
+          learning_plan: string | null
+          lifecycle_status: "PROPOSED" | "EVALUATING" | "SANDBOX" | "APPROVED" | "ACTIVE" | "PAUSED" | "RETIRED"
+          risk_level: "R0" | "R1" | "R2" | "R3"
+          allowed_actions: string[]
+          prohibited_actions: string[]
+          dependencies: string[]
+          safe_failure_state: string | null
+          version: number
+          created_at: string
+          updated_at: string
         }
-        ComputedFields: never
         Insert: {
-          ai_model?: string | null
-          code: string
-          created_at?: string
-          department: string
-          email: string
-          full_name: string
-          hired_at?: string
           id?: string
-          job_title: string
-          phone: string
-          status?: string
+          code?: string | null
+          name: string
+          department_id?: string | null
+          department_name?: string | null
+          role_description?: string | null
+          mission?: string | null
+          skills?: string[]
+          sop_refs?: string[]
+          primary_model?: string | null
+          fallback_models?: string[]
+          task_class?: string | null
+          max_cost_policy?: string | null
+          data_sensitivity?: string | null
+          tool_permissions?: string[]
+          review_policy?: string | null
+          manager?: string | null
+          reviewer?: string | null
+          kpis?: string[]
+          evaluation_tests?: string[]
+          quality_score?: number | null
+          failure_history?: string | null
+          learning_plan?: string | null
+          lifecycle_status?: "PROPOSED" | "EVALUATING" | "SANDBOX" | "APPROVED" | "ACTIVE" | "PAUSED" | "RETIRED"
+          risk_level?: "R0" | "R1" | "R2" | "R3"
+          allowed_actions?: string[]
+          prohibited_actions?: string[]
+          dependencies?: string[]
+          safe_failure_state?: string | null
+          version?: number
+          created_at?: string
+          updated_at?: string
         }
         Update: {
-          ai_model?: string | null
-          code?: string
-          created_at?: string
-          department?: string
-          email?: string
-          full_name?: string
-          hired_at?: string
           id?: string
-          job_title?: string
-          phone?: string
-          status?: string
+          code?: string | null
+          name?: string
+          department_id?: string | null
+          department_name?: string | null
+          role_description?: string | null
+          mission?: string | null
+          skills?: string[]
+          sop_refs?: string[]
+          primary_model?: string | null
+          fallback_models?: string[]
+          task_class?: string | null
+          max_cost_policy?: string | null
+          data_sensitivity?: string | null
+          tool_permissions?: string[]
+          review_policy?: string | null
+          manager?: string | null
+          reviewer?: string | null
+          kpis?: string[]
+          evaluation_tests?: string[]
+          quality_score?: number | null
+          failure_history?: string | null
+          learning_plan?: string | null
+          lifecycle_status?: "PROPOSED" | "EVALUATING" | "SANDBOX" | "APPROVED" | "ACTIVE" | "PAUSED" | "RETIRED"
+          risk_level?: "R0" | "R1" | "R2" | "R3"
+          allowed_actions?: string[]
+          prohibited_actions?: string[]
+          dependencies?: string[]
+          safe_failure_state?: string | null
+          version?: number
+          created_at?: string
+          updated_at?: string
         }
         Relationships: []
       }
