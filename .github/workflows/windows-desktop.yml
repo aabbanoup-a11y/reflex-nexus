@@ -1,13 +1,8 @@
 name: AbanoubAI Windows Offline Desktop
 on:
   push:
+    branches: [fix/unified-chat-roster-schema-20261209]
     tags: ["desktop-v*"]
-    paths:
-      - "desktop-app/**"
-      - "android-companion/third_party/llama.cpp/**"
-      - ".github/workflows/windows-desktop.yml"
-  pull_request:
-    branches: [main]
     paths:
       - "desktop-app/**"
       - "android-companion/third_party/llama.cpp/**"
