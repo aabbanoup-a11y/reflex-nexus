@@ -101,6 +101,7 @@ export function diagnostic(error: unknown) {
 }
 
 async function loadAttachmentParts(attachments: ChatAttachment[], context: RequestAuth) {
+  if (attachments.length > 10) throw new Error("يمكن معالجة 10 مرفقات كحد أقصى في الرسالة الواحدة.");
   const parts: ModelPart[] = [];
   const extractedText: string[] = [];
   for (const attachment of attachments) {
@@ -108,7 +109,8 @@ async function loadAttachmentParts(attachments: ChatAttachment[], context: Reque
       throw new Error("مسار مرفق غير مصرح به لهذا الحساب.");
     }
     const mime = attachment.mime.toLowerCase();
-    const supported = mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/") || mime === "application/pdf" || mime === "text/plain";
+    const supportedImage = ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(mime);
+    const supported = supportedImage || mime.startsWith("video/") || mime.startsWith("audio/") || mime === "application/pdf" || mime === "text/plain";
     if (!supported) throw new Error(`نوع المرفق غير مدعوم: ${attachment.name}`);
     const { data: blob, error } = await context.supabase.storage.from("artifacts").download(attachment.path);
     if (error || !blob) throw new Error(`تعذر قراءة المرفق ${attachment.name}. تحقق من صلاحية الملف.`);
