@@ -6,7 +6,6 @@ import { AlertCircle, CheckCircle2, Loader2, Send, Settings2, WifiOff } from "lu
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/runtime-client";
@@ -17,6 +16,25 @@ type Entry = { id: string; who: string; content: string; is_error: boolean; crea
 const entriesSchema = z.array(z.object({ id: z.string(), who: z.string(), content: z.string(), is_error: z.boolean(), created_at: z.string() }));
 const streamEvent = z.object({ type: z.enum(["progress", "result", "error"]), stage: z.string().optional(), text: z.string().optional(), errors: z.array(z.string()).optional(), expertCount: z.number().optional() });
 const LOCAL_MODELS = ["local/Llama-3.2-1B-Instruct-q4f16_1-MLC", "local/Qwen2.5-0.5B-Instruct-q4f16_1-MLC"];
+
+async function runLocalModels(entries: Entry[], progress: (stage: string) => void): Promise<string> {
+  const { runLocal } = await import("@/lib/local-llm");
+  let lastError = "";
+  for (const model of LOCAL_MODELS) {
+    try {
+      const answer = await runLocal(
+        model,
+        "أنت AbanoubAI المحلي. رد بالعربية. لا توجد خدمات خادمية أو أدوات هاتف أو GitHub دون الإنترنت. لا تدّع تنفيذها. استخدم سياق المحادثة فقط ولا تدّع تدريب الأوزان.",
+        entries.map((row) => ({ who: row.who, text: row.content })),
+        progress,
+      );
+      if (answer.trim()) return answer.trim();
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : "فشل تشغيل النموذج المحلي";
+    }
+  }
+  throw new Error(`${lastError || "لم يرجع أي نموذج محلي إجابة"}. النموذجان يحتاجان WebGPU وتنزيلًا أوليًا؛ لم تتوفر نتيجة محلية.`);
+}
 
 export function UnifiedChat() {
   const { user, ready, authError } = useAuth();
@@ -29,7 +47,6 @@ export function UnifiedChat() {
   const [notice, setNotice] = useState("");
   const [settings, setSettings] = useState(false);
   const [memoryEnabled, setMemoryEnabled] = useState(false);
-  const [runtime, setRuntime] = useState("auto");
   const [online, setOnline] = useState(true);
   const [localEntries, setLocalEntries] = useState<Entry[]>([]);
   const [optimistic, setOptimistic] = useState<Entry[]>([]);
@@ -63,19 +80,15 @@ export function UnifiedChat() {
     const message = input.trim(); if (!message || busy || !user) return;
     setInput(""); setNotice(""); setBusy("حفظ الرسالة وبدء التنسيق");
     const request = push("me", message);
+    let usedLocalFallback = false;
     try {
-      if (!online || runtime === "local") {
-        const { runLocal } = await import("@/lib/local-llm");
-        let answer = ""; let lastError = "";
-        for (const model of LOCAL_MODELS) {
-          try { answer = await runLocal(model, "أنت AbanoubAI المحلي. رد بالعربية. لا توجد خدمات خادمية أو أدوات هاتف أو GitHub دون الإنترنت. لا تدع تنفيذها. استخدم سياق المحادثة فقط ولا تدع تدريب الأوزان.", [...entries, request].map((row) => ({ who: row.who, text: row.content })), setBusy); break; }
-          catch (error) { lastError = error instanceof Error ? error.message : "فشل التشغيل المحلي"; }
-        }
-        if (!answer) throw new Error(`${lastError}. النموذجان يحتاجان WebGPU وتنزيلًا أوليًا متصلًا؛ لا توجد نتيجة محلية جاهزة.`);
+      if (!online) {
+        const answer = await runLocalModels([...entries, request], setBusy);
         const reply = push("AbanoubAI", answer);
         const cached = [...entries, request, reply].slice(-100);
-        setLocalEntries(cached); localStorage.setItem(`abanoubai-chat:${user.id}`, JSON.stringify(cached));
-        setNotice("رد محلي؛ لم تُنفذ أدوات سحابية. هذه الرسائل محفوظة على هذا الجهاز فقط.");
+        setLocalEntries(cached);
+        localStorage.setItem(`abanoubai-chat:${user.id}`, JSON.stringify(cached));
+        setNotice("رد محلي؛ لم تُنفذ أدوات سحابية. ستظل هذه الرسائل على هذا الجهاز حتى عودة الاتصال.");
         return;
       }
       const { data } = await supabase.auth.getSession();
@@ -104,10 +117,27 @@ export function UnifiedChat() {
       }
       if (!terminal) throw new Error("انقطع الاتصال قبل وصول النتيجة؛ لا يعاد تنفيذ الطلب تلقائيًا.");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "تعذر إكمال الرد");
+      const cloudError = error instanceof Error ? error.message : "تعذر إكمال الرد السحابي";
+      if (online) {
+        try {
+          setBusy("تعذر النموذج السحابي؛ أجرب النماذج المحلية");
+          const answer = await runLocalModels([...entries, request], setBusy);
+          const reply = push("AbanoubAI", answer);
+          const cached = [...entries, request, reply].slice(-100);
+          setLocalEntries(cached);
+          localStorage.setItem(`abanoubai-chat:${user.id}`, JSON.stringify(cached));
+          usedLocalFallback = true;
+          setNotice("تعذر الاتصال بالنماذج السحابية؛ تم التحويل تلقائيًا إلى نموذج محلي. لم تُنفذ أدوات سحابية.");
+        } catch (localError) {
+          const localMessage = localError instanceof Error ? localError.message : "تعذر تشغيل النماذج المحلية";
+          setNotice(`السحابي: ${cloudError} — المحلي: ${localMessage}`);
+        }
+      } else {
+        setNotice(cloudError);
+      }
     } finally {
       setBusy(""); await queryClient.invalidateQueries({ queryKey: ["unified-chat", user.id] });
-      if (online) setOptimistic([]);
+      if (online && !usedLocalFallback) setOptimistic([]);
     }
   }
   async function toggleSettings() {
@@ -120,7 +150,6 @@ export function UnifiedChat() {
       <div className="flex items-center gap-2">{!online && <WifiOff className="size-4 text-muted-foreground" aria-label="دون اتصال" />}<Button variant="ghost" size="icon" aria-label="إعدادات المحادثة" title="إعدادات المحادثة" onClick={() => void toggleSettings()}><Settings2 className="size-5" /></Button></div>
     </header>
     {settings && <section className="flex flex-wrap items-center gap-4 border-b border-border py-4">
-      <Select value={runtime} onValueChange={setRuntime}><SelectTrigger className="w-48" aria-label="مصدر الرد"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="auto">سحابي / محلي دون اتصال</SelectItem><SelectItem value="local">النموذجان المحليان</SelectItem></SelectContent></Select>
       <label className="flex items-center gap-2 text-sm"><Checkbox checked={memoryEnabled} disabled={!user || !online} onCheckedChange={async (value) => { try { await setMemory({ data: { consent: value === true, enabled: value === true } }); setMemoryEnabled(value === true); } catch { setNotice("تعذر حفظ إعداد الذاكرة."); } }} />ذاكرة شخصية بموافقتي</label>
     </section>}
     <section aria-label="المحادثة" className="flex-1 space-y-6 py-8">
