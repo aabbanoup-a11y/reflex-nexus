@@ -148,7 +148,7 @@ export async function runUnifiedChat(message: string, attachments: ChatAttachmen
     progress,
     plan: async (request, team) => {
       const compactRoster = team.map((expert, index) => `${index}|${expert.department.slice(0, 14)}|${expert.job_title.slice(0, 22)}`).join("\n");
-      const rounds = routing === "complex" || routing === "code" ? 2 : 1;
+      const rounds = routing === "complex" || routing === "code" || routing === "complex-code" ? 2 : 1;
       const output = await modelText(
         'أنت منسق مؤقت. اختر 2 أو 3 تخصصات من القائمة بحسب رسالة المستخدم. هذه ملفات أدوار وليست تعيينات دائمة؛ لا تربط أي تخصص بنموذج بعينه. اختر review=true. أخرج JSON فقط: {"experts":[0,1],"review":true,"rounds":1}. لا تختر فهرسًا غير موجود.',
         `الطلب: ${request.slice(0, 2500)}\nقائمة ملفات الأدوار (فهرس|قسم|وصف):\n${compactRoster}\nعدد جولات المناظرة: ${rounds}\nالمرفقات: ${attachments.map((a) => a.name).join("، ")}`,
