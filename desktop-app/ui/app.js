@@ -102,3 +102,28 @@ async function loadPendingTaskNotifications(){
 }
 listen("scheduled-task-due",e=>showTaskNotification(e.payload));
 loadPendingTaskNotifications();
+$("export-memories").onclick=async()=>{
+ const b=$("export-memories");b.disabled=true;
+ try{
+  const data=await invoke("export_memories");
+  const blob=new Blob([data],{type:"application/json;charset=utf-8"});
+  const url=URL.createObjectURL(blob);const a=document.createElement("a");
+  a.href=url;a.download="abanoubai-memory-backup.json";a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+  $("runtime-status").textContent="تم تجهيز نسخة الذاكرة المحلية للتصدير.";
+ }catch(e){$("runtime-status").textContent="فشل تصدير الذاكرة: "+String(e);}
+ finally{b.disabled=false;}
+};
+$("import-memories").onclick=()=>$("memory-backup-file").click();
+$("memory-backup-file").onchange=async()=>{
+ const file=$("memory-backup-file").files?.[0];if(!file)return;
+ const b=$("import-memories");b.disabled=true;
+ try{
+  const json=await file.text();
+  const count=await invoke("import_memories",{backupJson:json});
+  $("runtime-status").textContent="تم استيراد "+count+" ذاكرة محليًا.";
+  await loadMemories();
+ }catch(e){$("runtime-status").textContent="فشل استعادة الذاكرة: "+String(e);}
+ finally{b.disabled=false;$("memory-backup-file").value="";}
+};
+
