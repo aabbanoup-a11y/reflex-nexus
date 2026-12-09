@@ -518,7 +518,22 @@ async fn check_updates() -> Result<serde_json::Value, String> {
 
 fn main() {
     tauri::Builder::default()
-        .setup(|app| {\n            let handle=app.handle().clone();\n            std::thread::spawn(move || loop {\n                std::thread::sleep(Duration::from_secs(5));\n                let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_secs() as i64).unwrap_or(0);\n                if let Ok(conn)=db(&handle) {\n                    let due={ let mut stmt=match conn.prepare("SELECT id,title,repeat_seconds FROM scheduled_tasks WHERE enabled=1 AND due_at<=?1") { Ok(s)=>s,Err(_)=>continue };\n                        let rows=match stmt.query_map([now],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?))) { Ok(r)=>r,Err(_)=>continue }; rows.filter_map(Result::ok).collect::<Vec<_>>() };\n                    for (id,title,repeat) in due { let _=handle.emit("scheduled-task-due",serde_json::json!({"id":id,"title":title,"fired_at":now}));\n                        if repeat>0 { let _=conn.execute("UPDATE scheduled_tasks SET due_at=?1,last_fired=?2 WHERE id=?3",params![now+repeat,now,id]); } else { let _=conn.execute("UPDATE scheduled_tasks SET enabled=0,last_fired=?1 WHERE id=?2",params![now,id]); }\n                    }\n                }\n            });\n            Ok(())\n        })\n        .manage(RuntimeState::default())
+        .setup(|app| {
+            let handle=app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(5));
+                let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_secs() as i64).unwrap_or(0);
+                if let Ok(conn)=db(&handle) {
+                    let due={ let mut stmt=match conn.prepare("SELECT id,title,repeat_seconds FROM scheduled_tasks WHERE enabled=1 AND due_at<=?1") { Ok(s)=>s,Err(_)=>continue };
+                        let rows=match stmt.query_map([now],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?))) { Ok(r)=>r,Err(_)=>continue }; rows.filter_map(Result::ok).collect::<Vec<_>>() };
+                    for (id,title,repeat) in due { let _=handle.emit("scheduled-task-due",serde_json::json!({"id":id,"title":title,"fired_at":now}));
+                        if repeat>0 { let _=conn.execute("UPDATE scheduled_tasks SET due_at=?1,last_fired=?2 WHERE id=?3",params![now+repeat,now,id]); } else { let _=conn.execute("UPDATE scheduled_tasks SET enabled=0,last_fired=?1 WHERE id=?2",params![now,id]); }
+                    }
+                }
+            });
+            Ok(())
+        })
+        .manage(RuntimeState::default())
         .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,save_feedback,get_local_status,stop_local_model,check_updates])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
