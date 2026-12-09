@@ -120,6 +120,56 @@ jobs:
           gh pr ready "$PR_NUMBER" || true
           gh pr merge "$PR_NUMBER" --squash --delete-branch
 
+  windows-desktop:
+    name: Windows offline desktop installer
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure llama.cpp CPU runtime
+        run: >
+          cmake -S third_party/llama.cpp -B build/llama -A x64
+          -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_CUDA=OFF -DGGML_VULKAN=OFF
+          -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
+          -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_COMMON=ON -DBUILD_SHARED_LIBS=OFF
+      - name: Build llama-server
+        run: cmake --build build/llama --config Release --target llama-server --parallel 2
+      - name: Stage native runtime
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force desktop-app/binaries | Out-Null
+          $exe = Get-ChildItem -Path build/llama -Filter llama-server.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { throw "llama-server.exe was not produced" }
+          Copy-Item $exe.FullName desktop-app/binaries/llama-server.exe -Force
+      - name: Build frontend
+        working-directory: desktop-app
+        run: npm run build --prefix ui
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+      - name: Build Windows installers
+        working-directory: desktop-app
+        run: cargo tauri build --bundles msi,nsis
+      - name: Upload Windows installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: abanoubai-windows-offline-installers
+          path: |
+            desktop-app/target/release/bundle/msi/*.msi
+            desktop-app/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 14
+
   edge-functions:
     name: Supabase Edge Function type check
     runs-on: ubuntu-latest
