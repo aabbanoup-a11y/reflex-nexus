@@ -20,7 +20,7 @@
 ## البناء المحلي للمطورين
 
 1. تثبيت Rust stable وNode.js 22 وCMake وVisual Studio Build Tools مع C++.
-2. بناء llama.cpp: `cmake -S third_party/llama.cpp -B build/llama -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=OFF -DBUILD_SHARED_LIBS=OFF`.
+2. بناء llama.cpp: `cmake -S ../android-companion/third_party/llama.cpp -B build/llama -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=OFF -DBUILD_SHARED_LIBS=OFF`.
 3. `cmake --build build/llama --config Release --target llama-server --parallel 2`.
 4. نسخ `llama-server.exe` إلى `desktop-app/binaries/llama-server.exe`.
 5. `cd desktop-app && cargo install tauri-cli --version '^2' && cargo tauri build`.
