@@ -206,7 +206,7 @@ fn sync_os_scheduled_task(id: i64, title: &str, due_at: i64, repeat_seconds: i64
     let date = parts.next().unwrap_or("");
     let time = parts.next().unwrap_or("");
     if date.is_empty() || time.is_empty() { return Err("صيغة موعد مهمة Windows غير صالحة".into()); }
-    let safe_title = title.chars().filter(|c| !c.is_control() && *c != '"' && *c != '\\'').take(120).collect::<String>();
+    let safe_title = title.chars().filter(|c| !c.is_control() && *c != '"').take(120).collect::<String>();
     let action = format!("msg.exe * \\"AbanoubAI reminder: {safe_title}\\"");
     let mut args = vec!["/Create".to_string(), "/TN".into(), name, "/TR".into(), action, "/SD".into(), date.into(), "/ST".into(), time.into(), "/IT".into(), "/F".into()];
     if repeat_seconds == 0 {
