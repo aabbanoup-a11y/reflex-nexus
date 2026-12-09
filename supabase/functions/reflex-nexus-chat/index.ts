@@ -63,7 +63,7 @@ Deno.serve(async (req: Request) => {
 
   try {
     const raw = await req.text();
-    if (raw.length > 24 * 1024 * 1024) return reply(413, { error: "REQUEST_TOO_LARGE" });
+    if (raw.length > 18 * 1024 * 1024) return reply(413, { error: "REQUEST_TOO_LARGE" });
     const url = env("SUPABASE_URL");
     const apiKey = env("SUPABASE_ANON_KEY") || env("SUPABASE_PUBLISHABLE_KEY");
     const authorization = req.headers.get("Authorization") ?? "";
@@ -87,7 +87,7 @@ Deno.serve(async (req: Request) => {
       const file = item as Record<string, unknown>;
       if (typeof file.name !== "string" || typeof file.mime !== "string" || typeof file.dataUrl !== "string") return [];
       if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.mime)) return [];
-      if (!file.dataUrl.startsWith(`data:${file.mime};base64,`) || file.dataUrl.length > 8_000_000) return [];
+      if (!file.dataUrl.startsWith(`data:${file.mime};base64,`) || file.dataUrl.length > 16_000_000) return [];
       return [{ name: file.name.slice(0, 180), mime: file.mime, dataUrl: file.dataUrl }];
     }) : [];
     if (Array.isArray(body.attachments) && body.attachments.length !== images.length) return reply(400, { error: "ATTACHMENT_INVALID" });
