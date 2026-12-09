@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-export const ChatRequest = z.object({ id: z.string().uuid(), message: z.string().trim().min(1).max(12000) });
+export const ChatAttachment = z.object({ path: z.string().min(1).max(512), mime: z.string().min(1).max(128), name: z.string().min(1).max(255) });
+export const ChatRequest = z.object({ id: z.string().uuid(), message: z.string().trim().min(1).max(12000), attachments: z.array(ChatAttachment).default([]) });
 export const TeamPlan = z.object({ experts: z.array(z.string()).max(3), review: z.boolean().default(false) });
 export type Expert = { id: string; department: string; job_title: string; ai_model: string | null };
 export type TeamResult = { text: string; experts: string[]; errors: string[]; reviewed: boolean };
