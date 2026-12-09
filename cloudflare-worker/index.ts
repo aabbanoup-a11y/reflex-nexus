@@ -1,9 +1,12 @@
 import { readAgentStatus } from "./agent-status.mjs";
+import { resolvePublishableKey } from "../supabase/functions/agent-control/feature-policy";
 
 type AiBinding = { run: (model: string, input: Record<string, unknown>) => Promise<unknown> };
 export interface Env {
   SUPABASE_URL: string;
-  SUPABASE_PUBLISHABLE_KEY: string;
+  SUPABASE_PUBLISHABLE_KEY?: string;
+  SUPABASE_PUBLISHABLE_KEYS?: string;
+  SUPABASE_ANON_KEY?: string;
   INTEGRATION_MESH_URL?: string;
   AI: AiBinding;
   AI_GATEWAY_TOKEN?: string;
@@ -21,10 +24,22 @@ export default {
   },
 };
 
+function publishableKey(env: Env) {
+  return resolvePublishableKey((name) => ({
+    SUPABASE_PUBLISHABLE_KEY: env.SUPABASE_PUBLISHABLE_KEY,
+    SUPABASE_PUBLISHABLE_KEYS: env.SUPABASE_PUBLISHABLE_KEYS,
+    SUPABASE_ANON_KEY: env.SUPABASE_ANON_KEY,
+  }[name]));
+}
+
 async function runAgentStatus(request: Request, env: Env) {
+  let key: string;
+  try { key = publishableKey(env); } catch {
+    return Response.json({ error: "STATUS_CONFIGURATION_UNAVAILABLE" }, { status: 503 });
+  }
   const result = await readAgentStatus({
     supabaseUrl: env.SUPABASE_URL,
-    publishableKey: env.SUPABASE_PUBLISHABLE_KEY,
+    publishableKey: key,
     authorization: request.headers.get("authorization") ?? "",
   });
   return Response.json(result.body, {
@@ -45,9 +60,11 @@ async function runAiChat(request: Request, env: Env) {
 async function isAuthorized(request: Request, env: Env) {
   const authorization = request.headers.get("authorization") ?? "";
   if (env.AI_GATEWAY_TOKEN && authorization === `Bearer ${env.AI_GATEWAY_TOKEN}`) return true;
-  if (!authorization.startsWith("Bearer ") || !env.SUPABASE_PUBLISHABLE_KEY) return false;
+  if (!authorization.startsWith("Bearer ")) return false;
+  let key: string;
+  try { key = publishableKey(env); } catch { return false; }
   const response = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
-    headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY, Authorization: authorization },
+    headers: { apikey: key, Authorization: authorization },
   });
   return response.ok;
 }
