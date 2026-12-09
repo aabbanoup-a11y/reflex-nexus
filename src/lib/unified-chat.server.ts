@@ -20,20 +20,20 @@ function configuredModels(hasImage: boolean, hasDocument: boolean, hasVideo: boo
     const ready = integrationStatus();
     const candidates: string[] = [];
     if (hasVideo) {
-      if (ready.google) candidates.push("google/gemini-2.5-flash");
+      if (ready.models.google) candidates.push("google/gemini-2.5-flash");
       return candidates;
     }
     if (hasImage || hasDocument) {
-      if (ready.google) candidates.push("google/gemini-2.5-flash");
-      if (ready.anthropic) candidates.push("anthropic/claude-3-5-haiku-latest");
-      if (hasImage && ready.cloudflare) candidates.push("cf/@cf/meta/llama-3.2-11b-vision-instruct");
-      if (hasImage && ready.openai) candidates.push("openai/gpt-4o-mini");
+      if (ready.models.google) candidates.push("google/gemini-2.5-flash");
+      if (ready.models.anthropic) candidates.push("anthropic/claude-3-5-haiku-latest");
+      if (hasImage && ready.models.cloudflare) candidates.push("cf/@cf/meta/llama-3.2-11b-vision-instruct");
+      if (hasImage && ready.models.openai) candidates.push("openai/gpt-4o-mini");
       return candidates;
     }
-    if (ready.cloudflare) candidates.push("cf/@cf/meta/llama-3.1-8b-instruct-fast");
-    if (ready.google) candidates.push("google/gemini-2.5-flash");
-    if (ready.openai) candidates.push("openai/gpt-4o-mini");
-    if (ready.anthropic) candidates.push("anthropic/claude-3-5-haiku-latest");
+    if (ready.models.cloudflare) candidates.push("cf/@cf/meta/llama-3.1-8b-instruct-fast");
+    if (ready.models.google) candidates.push("google/gemini-2.5-flash");
+    if (ready.models.openai) candidates.push("openai/gpt-4o-mini");
+    if (ready.models.anthropic) candidates.push("anthropic/claude-3-5-haiku-latest");
     return candidates;
   });
 }
