@@ -283,7 +283,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
         return Ok(ChatReply{text:answer,model:"المحرك المحلي المتاح حاليًا (تحويل تلقائي مؤقت)".into()});
     }
     let synthesis = vec![
-      serde_json::json!({"role":"system","content":"أنت منسق النموذجين المحليين. ادمج أفضل ما في الردين، صحح التعارضات، ولا تخترع حقائق. أجب للمستخدم بالعربية مباشرة."}),
+      serde_json::json!({"role":"system","content":"أنت مرحلة المراجعة والتوليف داخل فريق AbanoubAI المحلي. لديك مسودتان مستقلتان؛ ادمجهما، افحص التناقضات، صحح الأخطاء، ولا تخترع حقائق. لا تذكر أسماء النماذج أو الأدوار للمستخدم. أجب بالعربية مباشرة."}),
       serde_json::json!({"role":"user","content":format!("سؤال المستخدم: {message}\n\nمسودة Qwen:\n{qwen_text}\n\nمسودة Llama:\n{llama_text}\n\nاكتب إجابة موحدة دقيقة ومختصرة.")})
     ];
     let user_turns: i64 = conn.query_row("SELECT COUNT(*) FROM messages WHERE conversation_id=?1 AND role='user'", [conversation_id], |r| r.get(0)).map_err(|e| e.to_string())?;
