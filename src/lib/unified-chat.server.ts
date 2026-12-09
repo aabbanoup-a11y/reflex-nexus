@@ -38,16 +38,40 @@ function configuredModels(hasImage: boolean, hasDocument: boolean, hasVideo: boo
   });
 }
 
-export async function modelText(instructions: string, input: string, parts: ModelPart[] = []) {
+async function callLovableGateway(instructions: string, input: string, parts: ModelPart[], context: RequestAuth) {
+  const url = process.env["SUPABASE_URL"];
+  const key = process.env["SUPABASE_PUBLISHABLE_KEY"];
+  if (!url || !key) throw new Error("اتصال Supabase غير مضبوط على الخادم.");
+  const images = parts.filter((part) => part.kind === "image");
+  const unsupported = parts.filter((part) => part.kind !== "image");
+  if (unsupported.length) throw new Error("المزود الاحتياطي الحالي يعالج الصور فقط. ملفات PDF والفيديو والصوت تحتاج مزودًا متعدد الوسائط مضبوطًا على الخادم.");
+  const response = await fetch(`${url.replace(/\\/$/, "")}/functions/v1/reflex-nexus-chat`, {
+    method: "POST",
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${context.accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      system: instructions,
+      message: input,
+      history: [],
+      attachments: images.map((part) => ({ name: part.name, mime: part.mime, dataUrl: part.url })),
+    }),
+    signal: AbortSignal.timeout(90000),
+  });
+  const payload = await response.json().catch(() => ({})) as { answer?: string; error?: string };
+  if (!response.ok || !payload.answer?.trim()) {
+    throw new Error(payload.error || `تعذر تشغيل بوابة النماذج الاحتياطية (HTTP ${response.status}).`);
+  }
+  return payload.answer.trim();
+}
+
+export async function modelText(instructions: string, input: string, parts: ModelPart[] = [], context?: RequestAuth) {
   const hasImage = parts.some((part) => part.mime.startsWith("image/"));
   const hasVideo = parts.some((part) => part.mime.startsWith("video/") || part.mime.startsWith("audio/"));
   const hasDocument = parts.some((part) => part.mime === "application/pdf");
   const candidates = await configuredModels(hasImage, hasDocument, hasVideo);
-  if (!candidates.length) {
-    throw new Error(hasVideo
-      ? "تحليل الفيديو والصوت يحتاج مفتاح Google Gemini مضبوطًا على الخادم."
-      : "لا يوجد مزود نموذج سحابي مضبوط حاليًا. أضف مفتاح Cloudflare أو Google أو OpenAI أو Anthropic من إعدادات الخادم.");
-  }
   const { callModel } = await import("./network.server");
   const failures: string[] = [];
   for (const model of candidates) {
@@ -57,7 +81,19 @@ export async function modelText(instructions: string, input: string, parts: Mode
       failures.push(`${model}: ${error instanceof Error ? error.message.slice(0, 180) : "فشل المزود"}`);
     }
   }
-  throw new Error(`فشلت النماذج السحابية المتاحة بالتتابع: ${failures.join(" | ")}`);
+  if (context) {
+    try {
+      return await callLovableGateway(instructions, input, parts, context);
+    } catch (error) {
+      failures.push(`بوابة Supabase: ${error instanceof Error ? error.message.slice(0, 240) : "فشل المزود"}`);
+    }
+  }
+  if (!failures.length) {
+    throw new Error(hasVideo
+      ? "تحليل الفيديو والصوت يحتاج مفتاح Google Gemini مضبوطًا على الخادم."
+      : "لا يوجد مزود نموذج سحابي مضبوط. لم يبدأ استدعاء نموذج.");
+  }
+  throw new Error(`فشلت النماذج المتاحة بالتتابع: ${failures.join(" | ")}`);
 }
 
 export function diagnostic(error: unknown) {
@@ -104,16 +140,16 @@ export async function runUnifiedChat(message: string, attachments: ChatAttachmen
   const result = await orchestrate(message, roster, {
     progress,
     plan: async (request, team) => {
-      const output = await modelText('أنت المنسق. اختر صفرًا إلى ثلاثة معرفات من الموظفين الموجودين فقط، حسب التخصص اللازم. لا تستخدم كل الفريق. أخرج JSON فقط: {"experts":["id"],"review":false}. اجعل review=true للطلبات التي تحتاج تدقيقًا أو تخصصات يحتمل تعارضها.', `${request}\nالفريق المتاح:\n${JSON.stringify(team.map(({ id, department, job_title }) => ({ id, department, job_title })))}\nالمرفقات: ${attachments.map((a) => a.name).join("، ")}`, parts);
+      const output = await modelText('أنت المنسق. اختر صفرًا إلى ثلاثة معرفات من الموظفين الموجودين فقط، حسب التخصص اللازم. لا تستخدم كل الفريق. أخرج JSON فقط: {"experts":["id"],"review":false}. اجعل review=true للطلبات التي تحتاج تدقيقًا أو تخصصات يحتمل تعارضها.', `${request}\nالفريق المتاح:\n${JSON.stringify(team.map(({ id, department, job_title }) => ({ id, department, job_title })))}\nالمرفقات: ${attachments.map((a) => a.name).join("، ")}`, parts, context);
       return JSON.parse(output.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
     },
-    ask: (expert) => modelText(`${noTools}\nتخصصك: ${expert.department} / ${expert.job_title}. لا تدّع استخدام نموذج الموظف غير المتحقق منه.`, shared),
-    review: (_request, responses) => modelText(`${noTools} راجع الآراء التالية وحدد التعارض الحقيقي وحله بالدليل أو صرّح بعدم اليقين.`, `${shared}\n${responses.join("\n\n")}`, parts),
-    synthesize: (_request, responses, errors) => modelText(`أنت AbanoubAI. اعرض جوابًا عربيًا موحدًا، أزل التكرار وعالج التعارضات، لا تعرض قائمة الموظفين. لا تدّع تنفيذ أي أداة قبل نتيجتها. اطلب الأدوات بصيغة [[CAPABILITY:tool.id|{"key":"value"}]] في سطر مستقل. الحساسة تحتاج موافقة المستخدم وليس موافقة النموذج. الأدوات المتاحة فعليًا: ${JSON.stringify(discoverCapabilities())}`, `${shared}\nآراء داخلية:\n${responses.join("\n\n")}\nالقيود: ${errors.join("؛ ")}`, parts),
+    ask: (expert) => modelText(`${noTools}\nتخصصك: ${expert.department} / ${expert.job_title}. لا تدّع استخدام نموذج الموظف غير المتحقق منه.`, shared, [], context),
+    review: (_request, responses) => modelText(`${noTools} راجع الآراء التالية وحدد التعارض الحقيقي وحله بالدليل أو صرّح بعدم اليقين.`, `${shared}\n${responses.join("\n\n")}`, parts, context),
+    synthesize: (_request, responses, errors) => modelText(`أنت AbanoubAI. اعرض جوابًا عربيًا موحدًا، أزل التكرار وعالج التعارضات، لا تعرض قائمة الموظفين. لا تدّع تنفيذ أي أداة قبل نتيجتها. اطلب الأدوات بصيغة [[CAPABILITY:tool.id|{"key":"value"}]] في سطر مستقل. الحساسة تحتاج موافقة المستخدم وليس موافقة النموذج. الأدوات المتاحة فعليًا: ${JSON.stringify(discoverCapabilities())}`, `${shared}\nآراء داخلية:\n${responses.join("\n\n")}\nالقيود: ${errors.join("؛ ")}`, parts, context),
   });
   progress("التحقق من الأدوات والنتيجة");
   const calls = parseCapabilityCalls(result.text);
-  const execution = await executeCapabilityText(result.text, { ...context, actor: "AbanoubAI orchestrator", modelCall: (_id: string, system: string, messages: { content: string }[]) => modelText(system, messages.map((m) => m.content).join("\n")) }, 4);
+  const execution = await executeCapabilityText(result.text, { ...context, actor: "AbanoubAI orchestrator", modelCall: (_id: string, system: string, messages: { content: string }[]) => modelText(system, messages.map((m) => m.content).join("\n"), [], context) }, 4);
   const tools = execution.executions.map((item) => ({ tool: item.id, ok: item.status === "succeeded", text: item.output, ...(item.link ? { link: item.link } : {}) }));
   const text = calls.length ? tools.map((tool) => `${tool.ok ? "تم التحقق" : "لم ينفذ"} — ${tool.tool}: ${tool.text}`).join("\n\n") : execution.clean;
   return { text: text || "لم يُرجع التنفيذ نتيجة قابلة للتحقق.", tools, errors: result.errors, expertCount: result.experts.length, reviewed: result.reviewed, rosterAvailable: roster.length };
