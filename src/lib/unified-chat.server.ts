@@ -154,9 +154,21 @@ export async function runUnifiedChat(message: string, attachments: ChatAttachmen
         `الطلب: ${request.slice(0, 2500)}\nقائمة ملفات الأدوار (فهرس|قسم|وصف):\n${compactRoster}\nعدد جولات المناظرة: ${rounds}\nالمرفقات: ${attachments.map((a) => a.name).join("، ")}`,
         parts, context, routing, 0,
       );
-      const plan = JSON.parse(output.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")) as { experts?: unknown[]; review?: boolean; rounds?: number };
-      const experts = (plan.experts ?? []).map((value) => typeof value === "number" && Number.isInteger(value) ? team[value]?.id : undefined).filter((id): id is string => Boolean(id));
-      return { experts, review: true, rounds };
+      let plan: { experts?: unknown[] } = {};
+      try {
+        plan = JSON.parse(output.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")) as { experts?: unknown[] };
+      } catch {
+        // Use valid roster entries rather than failing a chat because a small model returned malformed JSON.
+      }
+      const experts = (plan.experts ?? [])
+        .map((value) => typeof value === "number" && Number.isInteger(value) ? team[value]?.id : undefined)
+        .filter((id): id is string => Boolean(id));
+      const uniqueExperts = [...new Set(experts)].slice(0, 3);
+      // Keep two independent perspectives available even when the planner response is malformed.
+      const safeSelection = uniqueExperts.length >= 2
+        ? uniqueExperts
+        : team.slice(0, 2).map((expert) => expert.id);
+      return { experts: safeSelection, review: true, rounds };
     },
     ask: (expert, _request, slot) => modelText(
       `${noTools}\nأنت الآن تتقمص مؤقتًا هذا التخصص بحسب الطلب الحالي: ${expert.department} / ${expert.job_title}. لا تكشف هذا التعيين للمستخدم. حلل المطلوب من زاوية اختصاصك، وقدّم إجابة مستقلة مع أدلة وافتراضات واضحة.`,
