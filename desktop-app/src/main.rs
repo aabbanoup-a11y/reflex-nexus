@@ -96,6 +96,9 @@ struct ScheduledTask { id: i64, title: String, due_at: i64, repeat_seconds: i64,
 #[derive(Serialize)]
 struct TaskNotification { id: i64, task_id: i64, title: String, fired_at: i64 }
 
+#[derive(Serialize)]
+struct ActivityEvent { id: i64, kind: String, title: String, detail: String, status: String, created_at: String }
+
 #[derive(Deserialize)]
 struct ScheduledTaskInput { title: String, due_at: i64, repeat_seconds: Option<i64>, enabled: Option<bool> }
 
@@ -169,6 +172,11 @@ fn db(app: &AppHandle) -> Result<Connection, String> {
          CREATE TABLE IF NOT EXISTS task_notifications(
            id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, title TEXT NOT NULL,
            fired_at INTEGER NOT NULL, acknowledged INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE TABLE IF NOT EXISTS activity_events(
+           id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, title TEXT NOT NULL,
+           detail TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'info',
+           created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
          );
          CREATE TABLE IF NOT EXISTS feedback(
            id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT NOT NULL, message_id TEXT NOT NULL,
@@ -701,6 +709,27 @@ async fn transcribe_audio(app: AppHandle, wav_base64: String) -> Result<String, 
     Ok(result)
 }
 
+fn record_activity(app: &AppHandle, kind: &str, title: &str, detail: &str, status: &str) {
+    if let Ok(conn) = db(app) {
+        let _ = conn.execute(
+            "INSERT INTO activity_events(kind,title,detail,status) VALUES(?1,?2,?3,?4)",
+            params![kind, title.chars().take(140).collect::<String>(), detail.chars().take(1200).collect::<String>(), status],
+        );
+        let _ = conn.execute("DELETE FROM activity_events WHERE id NOT IN (SELECT id FROM activity_events ORDER BY id DESC LIMIT 500)", []);
+    }
+}
+
+#[tauri::command]
+fn list_activity_events(app: AppHandle, limit: Option<i64>) -> Result<Vec<ActivityEvent>, String> {
+    let conn = db(&app)?;
+    let count = limit.unwrap_or(100).clamp(1, 500);
+    let mut stmt = conn.prepare("SELECT id,kind,title,detail,status,created_at FROM activity_events ORDER BY id DESC LIMIT ?1").map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([count], |r| Ok(ActivityEvent {
+        id: r.get(0)?, kind: r.get(1)?, title: r.get(2)?, detail: r.get(3)?, status: r.get(4)?, created_at: r.get(5)?
+    })).map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn list_memories(app: AppHandle) -> Result<Vec<MemoryItem>, String> {
     let conn=db(&app)?;
@@ -902,7 +931,7 @@ fn main() {
             Ok(())
         })
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates])
+        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
