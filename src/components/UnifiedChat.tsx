@@ -83,7 +83,7 @@ export function UnifiedChat() {
     if ((!message && files.length === 0) || busy || !user) return;
     if (!online && files.length) { setNotice("إرسال المرفقات يحتاج اتصالًا بالإنترنت."); return; }
     const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
-    if (totalBytes > 20 * 1024 * 1024) { setNotice("إجمالي المرفقات يتجاوز 20 ميجابايت في الرسالة الواحدة."); return; }
+    if (totalBytes > 12 * 1024 * 1024) { setNotice("إجمالي المرفقات يتجاوز 12 ميجابايت في الرسالة الواحدة."); return; }
     const pendingFiles = files;
     setFiles([]);
     setInput("");
