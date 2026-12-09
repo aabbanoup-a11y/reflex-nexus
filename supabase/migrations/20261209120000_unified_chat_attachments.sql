@@ -4,7 +4,7 @@ values (
   'chat-uploads',
   'chat-uploads',
   false,
-  20971520,
+  12582912,
   array['image/jpeg','image/png','image/webp','image/gif','text/plain','text/markdown','text/csv','application/json']::text[]
 )
 on conflict (id) do update set
