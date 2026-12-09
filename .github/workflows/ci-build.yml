@@ -70,11 +70,25 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-      - name: Build installable debug APK
+      - name: Configure Gradle dependency cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Build installable debug APK (retry transient repository throttling)
         working-directory: android-companion
+        shell: bash
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon --stacktrace assembleDebug
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon --stacktrace --max-workers=2 assembleDebug; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Gradle dependency resolution/build failed; retrying after backoff ($attempt/3)."
+              sleep $((attempt * 30))
+            fi
+          done
+          exit 1
       - name: Upload APK
         if: success()
         uses: actions/upload-artifact@v4
