@@ -300,6 +300,70 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
 }
 
 #[tauri::command]
+async fn download_voice_model(app: AppHandle) -> Result<(), String> {
+    let (_, dir) = app_dirs(&app)?;
+    let final_path = dir.join("ggml-tiny.bin");
+    if final_path.metadata().map(|m| m.len() > 50_000_000 && m.len() < 100_000_000).unwrap_or(false) {
+        return Ok(());
+    }
+    let temp = dir.join("ggml-tiny.bin.download");
+    let url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/v1.7.6/ggml-tiny.bin?download=true";
+    let client = Client::builder().timeout(Duration::from_secs(60 * 30)).build().map_err(|e| e.to_string())?;
+    let mut response = client.get(url).send().await.map_err(|e| format!("تعذر تنزيل نموذج الصوت: {e}"))?;
+    if !response.status().is_success() { return Err(format!("خادم نموذج الصوت أعاد الحالة {}", response.status())); }
+    let mut file = tokio::fs::File::create(&temp).await.map_err(|e| e.to_string())?;
+    let mut received: u64 = 0;
+    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        received += chunk.len() as u64;
+        if received > 100_000_000 { let _ = tokio::fs::remove_file(&temp).await; return Err("حجم نموذج الصوت غير متوقع".into()); }
+        file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+        let _ = app.emit("voice-model-download-progress", serde_json::json!({"received":received}));
+    }
+    file.flush().await.map_err(|e| e.to_string())?;
+    file.sync_all().await.map_err(|e| e.to_string())?;
+    drop(file);
+    if received < 50_000_000 { let _ = tokio::fs::remove_file(&temp).await; return Err("نموذج الصوت الذي تم تنزيله غير مكتمل".into()); }
+    if final_path.exists() { tokio::fs::remove_file(&final_path).await.map_err(|e| e.to_string())?; }
+    tokio::fs::rename(&temp, &final_path).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn transcribe_audio(app: AppHandle, wav_base64: String) -> Result<String, String> {
+    use base64::Engine;
+    if wav_base64.len() > 35_000_000 { return Err("التسجيل طويل جدًا؛ قلّل مدة التسجيل وحاول مرة أخرى".into()); }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(wav_base64).map_err(|_| "صيغة التسجيل غير صالحة".to_string())?;
+    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err("ملف الصوت يجب أن يكون WAV صالحًا".into());
+    }
+    let (_, dir) = app_dirs(&app)?;
+    let model = dir.join("ggml-tiny.bin");
+    if !model.metadata().map(|m| m.len() > 50_000_000).unwrap_or(false) {
+        return Err("نزّل نموذج الاستماع المحلي أولًا من إعدادات الصوت".into());
+    }
+    let resource = app.path().resource_dir().map_err(|e| e.to_string())?;
+    let candidates = [resource.join("binaries").join("whisper-cli.exe"), resource.join("whisper-cli.exe")];
+    let exe = candidates.into_iter().find(|p| p.exists()).ok_or_else(|| "محرك التعرف الصوتي غير موجود في هذه الحزمة".to_string())?;
+    let audio = dir.join(format!("voice-{}.wav", std::process::id()));
+    tokio::fs::write(&audio, &bytes).await.map_err(|e| e.to_string())?;
+    let result = tokio::task::spawn_blocking(move || {
+        let output = Command::new(exe)
+            .arg("-m").arg(model).arg("-f").arg(&audio)
+            .arg("-l").arg("auto").arg("-nt").arg("-np").arg("-t").arg("2")
+            .output().map_err(|e| format!("تعذر تشغيل التعرف الصوتي: {e}"))?;
+        let _ = fs::remove_file(&audio);
+        if !output.status.success() {
+            let error = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("فشل التعرف الصوتي المحلي: {}", error.chars().take(500).collect::<String>()));
+        }
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if text.is_empty() { return Err("لم أتمكن من فهم التسجيل؛ حاول التحدث بوضوح".into()); }
+        Ok(text)
+    }).await.map_err(|e| e.to_string())??;
+    Ok(result)
+}
+
+#[tauri::command]
 fn save_memory(app: AppHandle, content: String) -> Result<(), String> {
     if content.trim().is_empty() { return Err("الذاكرة فارغة".into()); }
     let conn=db(&app)?;
