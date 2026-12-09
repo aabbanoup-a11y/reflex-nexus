@@ -243,8 +243,12 @@ async fn ask_local(port: u16, messages: &[serde_json::Value], max_tokens: u32) -
 #[tauri::command]
 async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: String) -> Result<ChatReply, String> {
     if message.trim().is_empty() { return Err("اكتب رسالة أولًا".into()); }
-    ensure_server(&app, &state, "qwen-0.5b").await?;
-    ensure_server(&app, &state, "llama-1b").await?;
+    // Probe both engines independently before deciding how to answer.
+    let qwen_ready = ensure_server(&app, &state, "qwen-0.5b").await.is_ok();
+    let llama_ready = ensure_server(&app, &state, "llama-1b").await.is_ok();
+    if !qwen_ready && !llama_ready {
+        return Err("النموذجان المحليان غير جاهزين. افتح مدير النماذج وتأكد من تنزيلهما وتوفر مساحة الذاكرة.".into());
+    }
     let mut conn = db(&app)?;
     let conversation_id = "local-default";
     conn.execute("INSERT OR IGNORE INTO conversations(id,title) VALUES(?1,?2)", params![conversation_id, message.chars().take(60).collect::<String>()]).map_err(|e| e.to_string())?;
@@ -264,9 +268,20 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
     messages.extend(history);
     let qwen_messages = messages.clone();
     let llama_messages = messages.clone();
-    let (qwen, llama) = tokio::join!(ask_local(QWEN_PORT, &qwen_messages, 220), ask_local(LLAMA_PORT, &llama_messages, 220));
-    let qwen_text = qwen.map_err(|e| format!("Qwen: {e}"))?;
-    let llama_text = llama.map_err(|e| format!("Llama: {e}"))?;
+    let (qwen_result, llama_result) = match (qwen_ready, llama_ready) {
+        (true, true) => tokio::join!(ask_local(QWEN_PORT, &qwen_messages, 220), ask_local(LLAMA_PORT, &llama_messages, 220)),
+        (true, false) => (ask_local(QWEN_PORT, &qwen_messages, 420).await, Err("Llama غير متاح مؤقتًا".into())),
+        (false, true) => (Err("Qwen غير متاح مؤقتًا".into()), ask_local(LLAMA_PORT, &llama_messages, 420).await),
+        (false, false) => unreachable!(),
+    };
+    let qwen_text = qwen_result.unwrap_or_default();
+    let llama_text = llama_result.unwrap_or_default();
+    let both_answered = !qwen_text.is_empty() && !llama_text.is_empty();
+    if !both_answered {
+        let answer = if !qwen_text.is_empty() { qwen_text.clone() } else { llama_text.clone() };
+        conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'local-failover')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
+        return Ok(ChatReply{text:answer,model:"المحرك المحلي المتاح حاليًا (تحويل تلقائي مؤقت)".into()});
+    }
     let synthesis = vec![
       serde_json::json!({"role":"system","content":"أنت منسق النموذجين المحليين. ادمج أفضل ما في الردين، صحح التعارضات، ولا تخترع حقائق. أجب للمستخدم بالعربية مباشرة."}),
       serde_json::json!({"role":"user","content":format!("سؤال المستخدم: {message}\n\nمسودة Qwen:\n{qwen_text}\n\nمسودة Llama:\n{llama_text}\n\nاكتب إجابة موحدة دقيقة ومختصرة.")})
