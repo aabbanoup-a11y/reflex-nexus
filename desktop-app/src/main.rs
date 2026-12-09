@@ -436,6 +436,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
         messages[0]["content"] = serde_json::json!(format!("{}\nدورك المؤقت لهذه الرسالة: {}. أجب مباشرة ولا تكشف الدور.", system, specialist_role));
         let answer = ask_local(QWEN3_PORT, &messages, 420).await?;
         conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'qwen3-0.6b-fallback')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
+        record_activity(&app, "chat", "اكتملت المحادثة", "تم إكمال الرد باستخدام وضع التشغيل المحلي البديل.", "success");
         return Ok(ChatReply{text:answer,model:"المساعد المحلي".into()});
     }
     let (qwen_role, llama_role) = if user_turns % 2 == 0 { (&specialist_role, &reviewer_role) } else { (&reviewer_role, &specialist_role) };
@@ -457,14 +458,17 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
         if ensure_server(&app, &state, "qwen3-0.6b").await.is_ok() {
             let answer = ask_local(QWEN3_PORT, &messages, 420).await?;
             conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'qwen3-0.6b-fallback')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
-            return Ok(ChatReply{text:answer,model:"Qwen3 0.6B (بديل محلي)".into()});
+            record_activity(&app, "chat", "اكتملت المحادثة", "تم استخدام المحرك المحلي الاحتياطي بعد تعذر المحركين الأساسيين.", "fallback");
+            return Ok(ChatReply{text:answer,model:"المساعد المحلي".into()});
         }
+        record_activity(&app, "chat", "تعذر إكمال المحادثة", "فشل تشغيل المحركات المحلية والبديل الاحتياطي.", "failed");
         return Err("تعذر على النماذج المحلية إنتاج رد؛ لم ينجح البديل الاحتياطي أيضًا.".into());
     }
     if !both_answered {
         let answer = if !qwen_text.is_empty() { qwen_text.clone() } else { llama_text.clone() };
         conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'local-failover')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
-        return Ok(ChatReply{text:answer,model:"المحرك المحلي المتاح حاليًا (تحويل تلقائي مؤقت)".into()});
+        record_activity(&app, "chat", "اكتملت المحادثة", "اكتمل الرد باستخدام محرك محلي واحد؛ لم تكتمل المراجعة الثنائية.", "fallback");
+        return Ok(ChatReply{text:answer,model:"المساعد المحلي".into()});
     }
     let specialist_port = if user_turns % 2 == 0 { QWEN_PORT } else { LLAMA_PORT };
     let reviewer_port = if specialist_port == QWEN_PORT { LLAMA_PORT } else { QWEN_PORT };
@@ -534,6 +538,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
             }
         }
     }
+    record_activity(&app, "chat", "اكتملت المحادثة", "اكتملت مسودتان محليتان، ثم المراجعة والتوليف النهائي.", "success");
     Ok(ChatReply{text:answer,model:"المساعد المحلي".into()})
 }
 
@@ -841,6 +846,7 @@ fn create_scheduled_task(app: AppHandle, task: ScheduledTaskInput) -> Result<i64
         let _ = conn.execute("DELETE FROM scheduled_tasks WHERE id=?1", [id]);
         return Err(error);
     }
+    record_activity(&app, "task", "تم إنشاء تذكير", title, "success");
     Ok(id)
 }
 
@@ -854,6 +860,7 @@ fn update_scheduled_task(app: AppHandle, id: i64, task: ScheduledTaskInput) -> R
     let changed=conn.execute("UPDATE scheduled_tasks SET title=?1,due_at=?2,repeat_seconds=?3,enabled=?4 WHERE id=?5",params![title,task.due_at,repeat,task.enabled.unwrap_or(true) as i64,id]).map_err(|e|e.to_string())?;
     if changed==0 { return Err("المهمة غير موجودة".into()); }
     sync_os_scheduled_task(id, title, task.due_at, repeat, task.enabled.unwrap_or(true))?;
+    record_activity(&app, "task", "تم تحديث تذكير", title, "success");
     Ok(())
 }
 
@@ -861,6 +868,7 @@ fn update_scheduled_task(app: AppHandle, id: i64, task: ScheduledTaskInput) -> R
 fn delete_scheduled_task(app: AppHandle, id: i64) -> Result<(),String> {
     db(&app)?.execute("DELETE FROM scheduled_tasks WHERE id=?1",[id]).map_err(|e|e.to_string())?;
     remove_os_scheduled_task(id);
+    record_activity(&app, "task", "تم حذف تذكير", &format!("معرّف المهمة: {id}"), "success");
     Ok(())
 }
 
@@ -889,15 +897,17 @@ fn stop_local_model(state: State<'_, RuntimeState>) { stop_child(&state); }
 
 
 #[tauri::command]
-async fn check_updates() -> Result<serde_json::Value, String> {
+async fn check_updates(app: AppHandle) -> Result<serde_json::Value, String> {
     let client = Client::builder().user_agent("AbanoubAI-Desktop").timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
     let response = client.get("https://api.github.com/repos/aabbanoup-a11y/reflex-nexus/releases/latest")
         .send().await.map_err(|e| format!("تعذر فحص التحديثات: {e}"))?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
+        record_activity(&app, "update", "فحص التحديثات", "لم يتم العثور على إصدار مستقر منشور.", "info");
         return Ok(serde_json::json!({"available":false,"message":"لم يتم نشر إصدار مستقر بعد."}));
     }
     if !response.status().is_success() { return Err(format!("فشل فحص التحديثات: HTTP {}", response.status())); }
     let release: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+    record_activity(&app, "update", "تم فحص التحديثات", &format!("الإصدار المنشور: {}", release["tag_name"]), "success");
     Ok(serde_json::json!({
         "available": true,
         "version": release["tag_name"],
