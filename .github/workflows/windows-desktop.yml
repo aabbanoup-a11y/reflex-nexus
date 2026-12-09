@@ -47,6 +47,8 @@ jobs:
           -DLLAMA_BUILD_EXAMPLES=OFF
           -DLLAMA_BUILD_TOOLS=ON
           -DLLAMA_BUILD_COMMON=ON
+          -DLLAMA_BUILD_UI=OFF
+          -DLLAMA_USE_PREBUILT_UI=OFF
           -DBUILD_SHARED_LIBS=OFF
       - name: Build llama-server
         run: cmake --build build/llama --config Release --parallel 2
