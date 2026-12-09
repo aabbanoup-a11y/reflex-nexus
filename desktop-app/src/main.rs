@@ -780,11 +780,59 @@ async fn check_updates() -> Result<serde_json::Value, String> {
     }))
 }
 
+
+#[cfg(target_os = "windows")]
+fn dispatch_scheduled_tasks() -> Result<usize, String> {
+    let appdata = std::env::var_os("APPDATA").ok_or("APPDATA is unavailable")?;
+    let db_path = PathBuf::from(appdata).join("ai.abanoubai.companion").join("abanoubai-local.sqlite3");
+    if !db_path.exists() { return Ok(0); }
+    let mut conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let due = {
+        let mut stmt = tx.prepare("SELECT id,title,repeat_seconds FROM scheduled_tasks WHERE enabled=1 AND due_at<=?1 ORDER BY due_at").map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([now], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
+    };
+    for (id, title, repeat) in &due {
+        tx.execute("INSERT INTO task_notifications(task_id,title,fired_at) VALUES(?1,?2,?3)", params![id,title,now]).map_err(|e| e.to_string())?;
+        if *repeat > 0 {
+            tx.execute("UPDATE scheduled_tasks SET due_at=?1,last_fired=?2 WHERE id=?3", params![now + repeat, now, id]).map_err(|e| e.to_string())?;
+        } else {
+            tx.execute("UPDATE scheduled_tasks SET enabled=0,last_fired=?1 WHERE id=?2", params![now,id]).map_err(|e| e.to_string())?;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(due.len())
+}
+
+#[cfg(target_os = "windows")]
+fn install_windows_scheduler(app: &AppHandle) -> Result<(), String> {
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+    let task_command = format!("\"{}\" --dispatch-scheduled-tasks", executable.display());
+    let output = Command::new("schtasks")
+        .args(["/Create", "/SC", "MINUTE", "/MO", "1", "/TN", "AbanoubAI-LocalScheduler", "/TR", &task_command, "/F", "/RL", "LIMITED"])
+        .output().map_err(|e| format!("تعذر إعداد مجدول Windows: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("فشل إعداد مجدول Windows: {}", String::from_utf8_lossy(&output.stderr)));
+    }
+    let _ = app.emit("activity-event", serde_json::json!({"title":"Windows Task Scheduler","status":"ready","detail":"تم تسجيل مهمة محلية تعمل كل دقيقة حتى عند إغلاق الواجهة."}));
+    Ok(())
+}
+
 fn main() {
+    #[cfg(target_os = "windows")]
+    if std::env::args().any(|arg| arg == "--dispatch-scheduled-tasks") {
+        if let Err(error) = dispatch_scheduled_tasks() { eprintln!("Scheduled task dispatch failed: {error}"); std::process::exit(1); }
+        return;
+    }
     tauri::Builder::default()
         .setup(|app| {
             let handle=app.handle().clone();
             if let Err(error)=seed_offline_assets(&handle) { eprintln!("Offline asset staging warning: {error}"); }
+            if let Err(error)=db(&handle) { eprintln!("Local database initialization failed: {error}"); }
+            #[cfg(target_os = "windows")]
+            if let Err(error)=install_windows_scheduler(&handle) { eprintln!("Windows scheduler registration warning: {error}"); }
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(5));
                 let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_secs() as i64).unwrap_or(0);
