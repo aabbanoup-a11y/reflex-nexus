@@ -362,8 +362,25 @@ async fn extract_attachment(app: AppHandle, filename: String, encoded: String) -
         output
     } else if lower.ends_with(".txt") || lower.ends_with(".md") || lower.ends_with(".csv") || lower.ends_with(".json") || lower.ends_with(".log") {
         String::from_utf8(bytes).map_err(|_|"الملف النصي ليس بترميز UTF-8 صالح".to_string())?
+    } else if lower.ends_with(".mp4") || lower.ends_with(".mov") || lower.ends_with(".mkv") || lower.ends_with(".webm") {
+        let resource=app.path().resource_dir().map_err(|e|e.to_string())?;
+        let ffmpeg=[resource.join("binaries").join("ffmpeg.exe"),resource.join("ffmpeg.exe")].into_iter().find(|p|p.exists()).ok_or_else(||"محرك FFmpeg غير موجود في الحزمة".to_string())?;
+        let (_,dir)=app_dirs(&app)?;
+        let stem=format!("video-{}",std::process::id());
+        let input=dir.join(format!("{stem}.video"));
+        let wav=dir.join(format!("{stem}.wav"));
+        tokio::fs::write(&input,&bytes).await.map_err(|e|e.to_string())?;
+        let input2=input.clone(); let wav2=wav.clone();
+        let output=tokio::task::spawn_blocking(move || {
+            let result=Command::new(ffmpeg).arg("-y").arg("-i").arg(&input2).arg("-vn").arg("-ac").arg("1").arg("-ar").arg("16000").arg("-c:a").arg("pcm_s16le").arg(&wav2).output().map_err(|e|format!("تعذر تشغيل FFmpeg: {e}"))?;
+            let _=fs::remove_file(&input2);
+            if !result.status.success() { return Err(format!("تعذر استخراج صوت الفيديو: {}",String::from_utf8_lossy(&result.stderr).chars().take(400).collect::<String>())); }
+            let audio=fs::read(&wav2).map_err(|e|format!("لا يوجد مسار صوت قابل للقراءة في الفيديو: {e}"))?;
+            let _=fs::remove_file(&wav2);
+            Ok(audio)
+        }).await.map_err(|e|e.to_string())??;
+        return transcribe_audio(app,base64::engine::general_purpose::STANDARD.encode(output)).await;
     } else if lower.ends_with(".wav") {
-        use base64::Engine;
         return transcribe_audio(app, base64::engine::general_purpose::STANDARD.encode(bytes)).await;
     } else {
         return Err("هذا النوع لم يُفعّل له محلل محلي بعد. الأنواع المدعومة حاليًا: PDF وDOCX وTXT وMD وCSV وJSON وLOG وWAV.".into());
