@@ -126,8 +126,8 @@ jobs:
             Write-Host "PASS sustained 12-turn chat: $($model.id)"
           }
           # Stop one engine and confirm its peer still generates a reply.
-          $first = Get-Process llama-server | Select-Object -First 1
-          if ($first) { Stop-Process -Id $first.Id -Force; Start-Sleep -Seconds 2 }
+          $firstPid = (Get-NetTCPConnection -LocalPort 39281 -State Listen | Select-Object -First 1 -ExpandProperty OwningProcess)
+          if ($firstPid) { Stop-Process -Id $firstPid -Force; Start-Sleep -Seconds 2 }
           $fallback = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:39282/v1/chat/completions' -ContentType 'application/json' -Body '{"model":"local-model","messages":[{"role":"user","content":"اكتب مستمر فقط."}],"max_tokens":24}' -TimeoutSec 180
           if ([string]::IsNullOrWhiteSpace($fallback.choices[0].message.content)) { throw 'Peer failover smoke test failed' }
           Write-Host 'PASS surviving local model after peer shutdown'
