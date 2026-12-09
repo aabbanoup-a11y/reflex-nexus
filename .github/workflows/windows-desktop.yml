@@ -45,7 +45,7 @@ jobs:
           -DLLAMA_BUILD_SERVER=ON
           -DLLAMA_BUILD_TESTS=OFF
           -DLLAMA_BUILD_EXAMPLES=OFF
-          -DLLAMA_BUILD_TOOLS=OFF
+          -DLLAMA_BUILD_TOOLS=ON
           -DLLAMA_BUILD_COMMON=ON
           -DBUILD_SHARED_LIBS=OFF
       - name: Build llama-server
