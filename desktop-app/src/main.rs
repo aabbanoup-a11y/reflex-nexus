@@ -100,6 +100,9 @@ struct MemoryBackup { format: String, version: u32, exported_at: String, memorie
 struct ScheduledTask { id: i64, title: String, due_at: i64, repeat_seconds: i64, enabled: bool, last_fired: Option<i64> }
 
 #[derive(Serialize)]
+struct ActivityEvent { id: i64, title: String, status: String, detail: String, created_at: String }
+
+#[derive(Serialize)]
 struct TaskNotification { id: i64, task_id: i64, title: String, fired_at: i64 }
 
 #[derive(Deserialize)]
@@ -171,6 +174,10 @@ fn db(app: &AppHandle) -> Result<Connection, String> {
            id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, due_at INTEGER NOT NULL,
            repeat_seconds INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1,
            last_fired INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+         );
+         CREATE TABLE IF NOT EXISTS activity_events(
+           id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
+           created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
          );
          CREATE TABLE IF NOT EXISTS task_notifications(
            id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, title TEXT NOT NULL,
@@ -737,6 +744,30 @@ fn delete_scheduled_task(app: AppHandle, id: i64) -> Result<(),String> {
     Ok(())
 }
 
+
+#[tauri::command]
+fn record_activity(app: AppHandle, title: String, status: String, detail: Option<String>) -> Result<(), String> {
+    let title = title.trim();
+    let status = status.trim();
+    if title.is_empty() || title.chars().count() > 120 || status.is_empty() || status.chars().count() > 40 {
+        return Err("بيانات النشاط غير صالحة".into());
+    }
+    let detail = detail.unwrap_or_default();
+    db(&app)?.execute("INSERT INTO activity_events(title,status,detail) VALUES(?1,?2,?3)",
+        params![title,status,detail.chars().take(2000).collect::<String>()]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn list_activity(app: AppHandle, limit: Option<usize>) -> Result<Vec<ActivityEvent>, String> {
+    let conn = db(&app)?;
+    let mut stmt = conn.prepare("SELECT id,title,status,detail,created_at FROM activity_events ORDER BY id DESC LIMIT ?1").map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([limit.unwrap_or(100).clamp(1,500) as i64], |r| Ok(ActivityEvent {
+        id:r.get(0)?, title:r.get(1)?, status:r.get(2)?, detail:r.get(3)?, created_at:r.get(4)?
+    })).map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn save_feedback(app: AppHandle, feedback: FeedbackInput) -> Result<(), String> {
     let conn=db(&app)?;
@@ -796,6 +827,7 @@ fn dispatch_scheduled_tasks() -> Result<usize, String> {
     };
     for (id, title, repeat) in &due {
         tx.execute("INSERT INTO task_notifications(task_id,title,fired_at) VALUES(?1,?2,?3)", params![id,title,now]).map_err(|e| e.to_string())?;
+        tx.execute("INSERT INTO activity_events(title,status,detail) VALUES(?1,?2,?3)", params!["تنبيه مجدول","مجدولة",title]).map_err(|e| e.to_string())?;
         if *repeat > 0 {
             tx.execute("UPDATE scheduled_tasks SET due_at=?1,last_fired=?2 WHERE id=?3", params![now + repeat, now, id]).map_err(|e| e.to_string())?;
         } else {
@@ -851,7 +883,7 @@ fn main() {
             Ok(())
         })
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,search_memories,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates])
+        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,search_memories,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,record_activity,list_activity,save_feedback,get_local_status,stop_local_model,check_updates])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
