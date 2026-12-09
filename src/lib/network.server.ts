@@ -190,9 +190,11 @@ export async function cfWrite(path: string, method: string, body: string) {
 export function assertPublicBrowserUrl(value: string): URL {
   let url: URL;
   try { url = new URL(value); } catch { throw new Error("رابط غير صالح"); }
-  const host = url.hostname.toLowerCase().replace(/\\.$/, "");
+  const rawHost = url.hostname.toLowerCase();
+  const host = rawHost.endsWith(".") ? rawHost.slice(0, -1) : rawHost;
   const blockedSuffixes = [".localhost", ".local", ".internal", ".test", ".invalid", ".onion"];
-  const ipLiteral = host.startsWith("[") || /^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(host);
+  const ipParts = host.split(".");
+  const ipLiteral = host.startsWith("[") || (ipParts.length === 4 && ipParts.every((part) => part.length > 0 && part.length <= 3 && [...part].every((char) => char >= "0" && char <= "9")));
   if (
     url.protocol !== "https:" || url.username || url.password ||
     (url.port !== "" && url.port !== "443") || ipLiteral ||
