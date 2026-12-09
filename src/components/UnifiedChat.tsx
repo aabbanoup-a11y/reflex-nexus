@@ -13,7 +13,7 @@ import { supabase } from "@/integrations/supabase/runtime-client";
 import { getUnifiedHistory } from "@/lib/unified-chat.functions";
 import { getMemoryState, setMemorySettings } from "@/lib/memory.functions";
 
-type Attachment = { path: string; mime: string; name: string };
+type Attachment = { path: string; mime: string; name: string; size: number };
 type Entry = { id: string; who: string; content: string; is_error: boolean; created_at: string; tools?: unknown };
 const entriesSchema = z.array(z.object({ id: z.string(), who: z.string(), content: z.string(), is_error: z.boolean(), created_at: z.string() }));
 const streamEvent = z.object({ type: z.enum(["progress", "result", "error"]), stage: z.string().optional(), text: z.string().optional(), errors: z.array(z.string()).optional(), expertCount: z.number().optional() });
@@ -68,10 +68,11 @@ export function UnifiedChat() {
 
   async function uploadFiles(files: FileList | null) {
     if (!files?.length || !user) return;
+    if (pending.length + files.length > 10) { setNotice("يمكن إرفاق 10 ملفات كحد أقصى في الرسالة الواحدة؛ أرسلها على دفعات."); return; }
     setUploading(true); setNotice("");
     try {
       for (const file of Array.from(files)) {
-        if (file.size > 20 * 1024 * 1024) { setNotice(`الملف ${file.name} أكبر من 20 ميجابايت.`); continue; }
+        if (file.size > 12 * 1024 * 1024) { setNotice(`الملف ${file.name} أكبر من 12 ميجابايت.`); continue; }
         const mime = file.type || "application/octet-stream";
         const supported = mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/") || mime === "application/pdf" || mime.startsWith("text/");
         if (!supported) { setNotice(`نوع الملف غير مدعوم: ${file.name}`); continue; }
@@ -79,7 +80,7 @@ export function UnifiedChat() {
         const path = `u/${user.id}/${crypto.randomUUID()}.${ext}`;
         const { error } = await supabase.storage.from("artifacts").upload(path, file, { contentType: mime, upsert: false });
         if (error) throw new Error(`تعذر رفع ${file.name}: ${error.message}`);
-        setPending((current) => [...current, { path, mime, name: file.name }]);
+        setPending((current) => [...current, { path, mime, name: file.name, size: file.size }]);
       }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "تعذر رفع المرفق.");
@@ -92,7 +93,9 @@ export function UnifiedChat() {
   async function send() {
     const message = input.trim() || (pending.length ? "حلّل المرفقات المرفقة واشرح محتواها." : "");
     if (!message || busy || uploading || !user) return;
-    const attachments = [...pending];
+    const selected = [...pending];
+    if (selected.length > 10 || selected.reduce((sum, item) => sum + item.size, 0) > 12 * 1024 * 1024) { setNotice("حد المرفقات في الرسالة 10 ملفات وبإجمالي 12 ميجابايت حاليًا."); return; }
+    const attachments = selected.map(({ path, mime, name }) => ({ path, mime, name }));
     setPending([]);
     setInput(""); setNotice(""); setBusy("حفظ الرسالة وبدء التنسيق");
     const displayText = attachments.length ? `${message}\n\nالمرفقات: ${attachments.map((item) => item.name).join("، ")}` : message;
