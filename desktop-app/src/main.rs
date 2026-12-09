@@ -291,6 +291,9 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
     let qwen_text = qwen_result.unwrap_or_default();
     let llama_text = llama_result.unwrap_or_default();
     let both_answered = !qwen_text.is_empty() && !llama_text.is_empty();
+    if qwen_text.is_empty() && llama_text.is_empty() {
+        return Err("لم يتمكن أي من المحركين المحليين من إنتاج رد. أعد المحاولة بعد فحص حالة النماذج.".into());
+    }
     if !both_answered {
         let answer = if !qwen_text.is_empty() { qwen_text.clone() } else { llama_text.clone() };
         conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'local-failover')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
