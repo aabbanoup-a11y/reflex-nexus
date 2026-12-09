@@ -8,6 +8,7 @@ import {
   type RiskClass,
 } from "@/core/capability-registry";
 import { expandSkill, AGENT_SKILLS } from "./agent-skills";
+import { requiresPhoneApproval } from "./command-protocol";
 import { NET_MODELS, WORK_BRANCH } from "./models30";
 import * as network from "./network.server";
 
@@ -78,8 +79,7 @@ async function submitPhone(context: CapabilityContext, kind: string, payload: Re
     .order("last_seen_at", { ascending: false, nullsFirst: false }).limit(1).maybeSingle();
   if (deviceError) throw new Error(deviceError.message);
   if (!device) throw new Error("لا يوجد هاتف مربوط بهذا الحساب");
-  const sensitive = new Set(["open_url", "open_settings", "open_camera", "download_file", "speak", "listen", "type_text", "tap_text", "tap_id", "tap_description", "tap_coordinates", "long_press", "swipe", "scroll", "screenshot", "screen_text", "read_screen", "device_inventory", "app_inventory", "app_permissions", "notification_inventory", "file_inventory", "file_read", "open_file", "open_document", "batch", "workflow"]);
-  const approvalRequired = sensitive.has(kind);
+  const approvalRequired = requiresPhoneApproval(kind);
   const command = {
     device_id: device.id,
     user_id: context.userId,
