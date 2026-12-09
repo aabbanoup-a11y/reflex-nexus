@@ -335,6 +335,45 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
 }
 
 #[tauri::command]
+async fn extract_attachment(app: AppHandle, filename: String, encoded: String) -> Result<String,String> {
+    use base64::Engine;
+    if encoded.len()>30_000_000 { return Err("الملف أكبر من الحد المحلي الحالي (22MB تقريبًا)".into()); }
+    let bytes=base64::engine::general_purpose::STANDARD.decode(encoded).map_err(|_|"بيانات الملف غير صالحة".to_string())?;
+    let lower=filename.to_lowercase();
+    let extracted=if lower.ends_with(".pdf") {
+        pdf_extract::extract_text_from_mem(&bytes).map_err(|e|format!("تعذر استخراج نص PDF محليًا: {e}"))?
+    } else if lower.ends_with(".docx") {
+        let mut archive=zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e|format!("ملف Word غير صالح: {e}"))?;
+        let mut doc=archive.by_name("word/document.xml").map_err(|e|format!("ملف Word لا يحتوي مستندًا قابلًا للقراءة: {e}"))?;
+        let mut xml=String::new();
+        doc.read_to_string(&mut xml).map_err(|e|e.to_string())?;
+        let mut reader=quick_xml::Reader::from_str(&xml);
+        reader.config_mut().trim_text(true);
+        let mut output=String::new();
+        loop {
+            match reader.read_event() {
+                Ok(quick_xml::events::Event::Text(t)) => { output.push_str(&t.unescape().map_err(|e|e.to_string())?); output.push(' '); },
+                Ok(quick_xml::events::Event::CData(t)) => { output.push_str(&String::from_utf8_lossy(t.as_ref())); output.push(' '); },
+                Ok(quick_xml::events::Event::Eof) => break,
+                Ok(_) => {},
+                Err(e) => return Err(format!("تعذر تحليل مستند Word: {e}")),
+            }
+        }
+        output
+    } else if lower.ends_with(".txt") || lower.ends_with(".md") || lower.ends_with(".csv") || lower.ends_with(".json") || lower.ends_with(".log") {
+        String::from_utf8(bytes).map_err(|_|"الملف النصي ليس بترميز UTF-8 صالح".to_string())?
+    } else if lower.ends_with(".wav") {
+        use base64::Engine;
+        return transcribe_audio(app, base64::engine::general_purpose::STANDARD.encode(bytes)).await;
+    } else {
+        return Err("هذا النوع لم يُفعّل له محلل محلي بعد. الأنواع المدعومة حاليًا: PDF وDOCX وTXT وMD وCSV وJSON وLOG وWAV.".into());
+    };
+    let cleaned=extracted.chars().take(50000).collect::<String>();
+    if cleaned.trim().is_empty() { return Err("لم يُعثر على نص قابل للاستخراج. قد يكون الملف صورة ممسوحة تحتاج OCR.".into()); }
+    Ok(format!("[محتوى الملف: {filename}]\n{cleaned}"))
+}
+
+#[tauri::command]
 async fn download_voice_model(app: AppHandle) -> Result<(), String> {
     let (_, dir) = app_dirs(&app)?;
     let final_path = dir.join("ggml-tiny.bin");
@@ -534,7 +573,7 @@ fn main() {
             Ok(())
         })
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,save_feedback,get_local_status,stop_local_model,check_updates])
+        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,extract_attachment,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,save_feedback,get_local_status,stop_local_model,check_updates])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
