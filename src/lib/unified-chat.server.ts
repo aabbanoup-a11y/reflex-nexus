@@ -45,7 +45,8 @@ async function callLovableGateway(instructions: string, input: string, parts: Mo
   const images = parts.filter((part) => part.kind === "image");
   const unsupported = parts.filter((part) => part.kind !== "image");
   if (unsupported.length) throw new Error("المزود الاحتياطي الحالي يعالج الصور فقط. ملفات PDF والفيديو والصوت تحتاج مزودًا متعدد الوسائط مضبوطًا على الخادم.");
-  const response = await fetch(`${url.replace(/\/$/, "")}/functions/v1/reflex-nexus-chat`, {
+  const baseUrl = url.endsWith("/") ? url.slice(0, -1) : url;
+  const response = await fetch(`${baseUrl}/functions/v1/reflex-nexus-chat`, {
     method: "POST",
     headers: {
       apikey: key,
