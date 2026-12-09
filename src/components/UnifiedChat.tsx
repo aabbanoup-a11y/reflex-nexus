@@ -76,8 +76,8 @@ export function UnifiedChat() {
         const supported = mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/") || mime === "application/pdf" || mime.startsWith("text/");
         if (!supported) { setNotice(`نوع الملف غير مدعوم: ${file.name}`); continue; }
         const ext = file.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "").slice(0, 10) || "bin";
-        const path = `${user.id}/${crypto.randomUUID()}.${ext}`;
-        const { error } = await supabase.storage.from("chat-uploads").upload(path, file, { contentType: mime, upsert: false });
+        const path = `u/${user.id}/${crypto.randomUUID()}.${ext}`;
+        const { error } = await supabase.storage.from("artifacts").upload(path, file, { contentType: mime, upsert: false });
         if (error) throw new Error(`تعذر رفع ${file.name}: ${error.message}`);
         setPending((current) => [...current, { path, mime, name: file.name }]);
       }
