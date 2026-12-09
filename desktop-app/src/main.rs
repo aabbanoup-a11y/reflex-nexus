@@ -187,6 +187,54 @@ fn db(app: &AppHandle) -> Result<Connection, String> {
     Ok(conn)
 }
 
+#[cfg(windows)]
+fn sync_os_scheduled_task(id: i64, title: &str, due_at: i64, repeat_seconds: i64, enabled: bool) -> Result<(), String> {
+    use std::process::Command;
+    let name = format!("AbanoubAI-Local-{id}");
+    let _ = Command::new("schtasks.exe").args(["/Delete", "/TN", &name, "/F"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    if !enabled { return Ok(()); }
+    if repeat_seconds != 0 && (repeat_seconds < 60 || repeat_seconds % 60 != 0) {
+        return Err("تكرار مهام Windows يجب أن يكون بالدقائق الكاملة".into());
+    }
+    let output = Command::new("powershell.exe").args([
+        "-NoProfile", "-NonInteractive", "-Command",
+        &format!("[DateTimeOffset]::FromUnixTimeSeconds({due_at}).LocalDateTime.ToString('MM/dd/yyyy HH:mm')")
+    ]).output().map_err(|e| format!("تعذر تجهيز موعد مهمة Windows: {e}"))?;
+    if !output.status.success() { return Err("تعذر تحويل موعد المهمة إلى التوقيت المحلي".into()); }
+    let date_time = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let mut parts = date_time.splitn(2, ' ');
+    let date = parts.next().unwrap_or("");
+    let time = parts.next().unwrap_or("");
+    if date.is_empty() || time.is_empty() { return Err("صيغة موعد مهمة Windows غير صالحة".into()); }
+    let safe_title = title.chars().filter(|c| !c.is_control() && *c != '"' && *c != '\\'').take(120).collect::<String>();
+    let action = format!("msg.exe * \\"AbanoubAI reminder: {safe_title}\\"");
+    let mut args = vec!["/Create".to_string(), "/TN".into(), name, "/TR".into(), action, "/SD".into(), date.into(), "/ST".into(), time.into(), "/IT".into(), "/F".into()];
+    if repeat_seconds == 0 {
+        args.extend(["/SC".into(), "ONCE".into()]);
+    } else {
+        args.extend(["/SC".into(), "MINUTE".into(), "/MO".into(), (repeat_seconds / 60).to_string()]);
+    }
+    let result = Command::new("schtasks.exe").args(&args).output().map_err(|e| format!("تعذر تسجيل المهمة في Windows Task Scheduler: {e}"))?;
+    if !result.status.success() {
+        return Err(format!("رفض Windows Task Scheduler تسجيل المهمة: {}", String::from_utf8_lossy(&result.stderr).trim()));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn sync_os_scheduled_task(_id: i64, _title: &str, _due_at: i64, _repeat_seconds: i64, _enabled: bool) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(windows)]
+fn remove_os_scheduled_task(id: i64) {
+    let _ = Command::new("schtasks.exe").args(["/Delete", "/TN", &format!("AbanoubAI-Local-{id}"), "/F"])
+        .stdout(Stdio::null()).stderr(Stdio::null()).status();
+}
+
+#[cfg(not(windows))]
+fn remove_os_scheduled_task(_id: i64) {}
+
 fn spec(id: &str) -> Result<&'static ModelSpec, String> {
     MODELS.iter().find(|m| m.id == id).ok_or_else(|| "النموذج غير معروف".into())
 }
@@ -696,7 +744,12 @@ fn create_scheduled_task(app: AppHandle, task: ScheduledTaskInput) -> Result<i64
     if repeat!=0 && repeat<60 { return Err("أقل تكرار مسموح به دقيقة واحدة".into()); }
     let conn=db(&app)?;
     conn.execute("INSERT INTO scheduled_tasks(title,due_at,repeat_seconds,enabled) VALUES(?1,?2,?3,?4)",params![title,task.due_at,repeat,task.enabled.unwrap_or(true) as i64]).map_err(|e|e.to_string())?;
-    Ok(conn.last_insert_rowid())
+    let id = conn.last_insert_rowid();
+    if let Err(error) = sync_os_scheduled_task(id, title, task.due_at, repeat, task.enabled.unwrap_or(true)) {
+        let _ = conn.execute("DELETE FROM scheduled_tasks WHERE id=?1", [id]);
+        return Err(error);
+    }
+    Ok(id)
 }
 
 #[tauri::command]
@@ -708,12 +761,14 @@ fn update_scheduled_task(app: AppHandle, id: i64, task: ScheduledTaskInput) -> R
     let conn=db(&app)?;
     let changed=conn.execute("UPDATE scheduled_tasks SET title=?1,due_at=?2,repeat_seconds=?3,enabled=?4 WHERE id=?5",params![title,task.due_at,repeat,task.enabled.unwrap_or(true) as i64,id]).map_err(|e|e.to_string())?;
     if changed==0 { return Err("المهمة غير موجودة".into()); }
+    sync_os_scheduled_task(id, title, task.due_at, repeat, task.enabled.unwrap_or(true))?;
     Ok(())
 }
 
 #[tauri::command]
 fn delete_scheduled_task(app: AppHandle, id: i64) -> Result<(),String> {
     db(&app)?.execute("DELETE FROM scheduled_tasks WHERE id=?1",[id]).map_err(|e|e.to_string())?;
+    remove_os_scheduled_task(id);
     Ok(())
 }
 
