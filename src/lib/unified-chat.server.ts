@@ -85,6 +85,7 @@ export async function runUnifiedChat(message: string, context: RequestAuth, prog
       const output = await callModel(
         'أنت المنسق. اختر من موظف إلى ثلاثة موظفين من القائمة فقط، حسب التخصص اللازم. لا تختر موظفًا غير مرتبط بالمهمة. أخرج JSON فقط: {"experts":["id"],"review":false}. اجعل review=true للطلبات التي تحتاج تدقيقًا أو تخصصات يحتمل تعارضها.',
         `${request}\nالفريق المتاح:\n${JSON.stringify(team.map(({ id, department, job_title }) => ({ id, department, job_title })))}`,
+        imageAttachments,
       );
       return JSON.parse(output.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
     },
