@@ -122,7 +122,7 @@ Deno.serve(async (req: Request) => {
           : await cloudflareChat("@cf/meta/llama-3.3-70b-instruct-fp8-fast", [{
               role: "user",
               content: JSON.stringify({ question: message, imageAnalyses: readable.map((item) => ({ file: item.name, analysis: item.answer })) }),
-            }], "ادمج تحليلات الصور في إجابة واحدة بلغة المستخدم. لا تخمن محتوى لم يظهر في التحليلات.").catch(() => readable.map((item) => `[${item.name}] ${item.answer}`).join("\\n\\n"));
+            }], "ادمج تحليلات الصور في إجابة واحدة بلغة المستخدم. لا تخمن محتوى لم يظهر في التحليلات.").catch(() => readable.map((item) => `[${item.name}] ${item.answer}`).join("\n\n"));
         return reply(200, { answer, provider: "cloudflare-vision", models: [{ model: visionModel, ok: true, imagesRead: readable.length, imagesFailed: images.length - readable.length }] });
       }
       try {
