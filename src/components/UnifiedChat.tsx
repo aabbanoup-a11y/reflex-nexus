@@ -13,6 +13,15 @@ import { getUnifiedHistory } from "@/lib/unified-chat.functions";
 import { getMemoryState, setMemorySettings } from "@/lib/memory.functions";
 
 type Entry = { id: string; who: string; content: string; is_error: boolean; created_at: string; tools?: unknown };
+type ChatAttachmentView = { name: string; mime: string };
+function attachmentsFor(entry: Entry): ChatAttachmentView[] {
+  if (!entry.tools || typeof entry.tools !== "object" || !("attachments" in entry.tools)) return [];
+  const value = (entry.tools as { attachments?: unknown }).attachments;
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is ChatAttachmentView =>
+    Boolean(item && typeof item === "object" && "name" in item && typeof item.name === "string" && "mime" in item && typeof item.mime === "string"),
+  );
+}
 const entriesSchema = z.array(z.object({ id: z.string(), who: z.string(), content: z.string(), is_error: z.boolean(), created_at: z.string() }));
 const streamEvent = z.object({ type: z.enum(["progress", "result", "error"]), stage: z.string().optional(), text: z.string().optional(), errors: z.array(z.string()).optional(), expertCount: z.number().optional() });
 const LOCAL_MODELS = ["local/Llama-3.2-1B-Instruct-q4f16_1-MLC", "local/Qwen2.5-0.5B-Instruct-q4f16_1-MLC"];
@@ -115,7 +124,7 @@ export function UnifiedChat() {
         if (!supported) throw new Error(`نوع الملف ${file.name} غير مدعوم حاليًا. استخدم صورة أو TXT أو MD أو CSV أو JSON.`);
         const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100) || "attachment";
         const path = `u/${user.id}/${crypto.randomUUID()}-${safeName}`;
-        const { error: uploadError } = await supabase.storage.from("chat-uploads").upload(path, file, { contentType: mime, upsert: false });
+        const { error: uploadError } = await supabase.storage.from("artifacts").upload(path, file, { contentType: mime, upsert: false });
         if (uploadError) throw new Error(`تعذر رفع ${file.name}: ${uploadError.message}`);
         uploaded.push({ path, mime, name: file.name });
       }
@@ -193,7 +202,7 @@ export function UnifiedChat() {
     <section aria-label="المحادثة" className="flex-1 space-y-6 py-8">
       {!entries.length && <div className="mx-auto py-16 text-center"><h2 className="text-2xl font-semibold text-foreground">أهلًا بك</h2><p className="mt-3 text-sm text-muted-foreground">ما الذي تريد إنجازه اليوم؟</p></div>}
       {history.isError && <p role="alert" className="text-sm text-destructive">تعذر تحميل رسائل حسابك؛ لم تُستخدم محادثة حساب آخر.</p>}
-      {entries.map((entry) => <article key={entry.id} className={entry.who === "me" ? "mr-auto max-w-[85%] rounded-lg border border-border bg-card p-4" : "max-w-full border-r-2 border-primary pr-4"}><p className="mb-2 text-xs font-semibold text-primary">{entry.who === "me" ? "أنت" : "AbanoubAI"}</p><p className={`whitespace-pre-wrap break-words text-sm leading-7 ${entry.is_error ? "text-destructive" : "text-foreground"}`}>{entry.content}</p></article>)}
+      {entries.map((entry) => <article key={entry.id} className={entry.who === "me" ? "mr-auto max-w-[85%] rounded-lg border border-border bg-card p-4" : "max-w-full border-r-2 border-primary pr-4"}><p className="mb-2 text-xs font-semibold text-primary">{entry.who === "me" ? "أنت" : "AbanoubAI"}</p><p className={`whitespace-pre-wrap break-words text-sm leading-7 ${entry.is_error ? "text-destructive" : "text-foreground"}`}>{entry.content}</p>{attachmentsFor(entry).map((attachment, index) => <p key={`${entry.id}-attachment-${index}`} className="mt-2 text-xs text-muted-foreground">📎 {attachment.name}</p>)}</article>)}
       {busy && <div role="status" className="flex items-center gap-2 text-sm text-primary"><Loader2 className="size-4 animate-spin" />{busy}</div>}
       <div ref={bottom} />
     </section>
