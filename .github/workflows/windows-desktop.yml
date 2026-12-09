@@ -138,7 +138,7 @@ jobs:
           $env:TESSDATA_PREFIX = (Resolve-Path 'desktop-app/binaries/tesseract').Path
           $langs = & $tess --list-langs 2>&1 | Out-String
           if ($langs -notmatch 'ara' -or $langs -notmatch 'eng') { throw 'Arabic and English Tesseract language packs are required' }
-          & desktop-app/binaries/ffmpeg.exe -version | Select-Object -First 1
+          & desktop-app/binaries/ffmpeg/ffmpeg.exe -version | Select-Object -First 1
           if ($LASTEXITCODE -ne 0) { throw 'FFmpeg runtime smoke test failed' }
           Add-Type -AssemblyName System.Drawing
           $bitmap = [System.Drawing.Bitmap]::new(1000,180)
