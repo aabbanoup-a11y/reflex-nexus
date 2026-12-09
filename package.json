@@ -17,7 +17,8 @@
     "self-diagnostic": "node scripts/self-diagnostic.mjs",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "test:agent-status": "node --test cloudflare-worker/agent-status.test.mjs"
+    "test:agent-status": "node --test cloudflare-worker/agent-status.test.mjs",
+    "test:chat-security": "node --test scripts/chat-security-check.mjs"
   },
   "overrides": {
     "rolldown": "1.2.1"
