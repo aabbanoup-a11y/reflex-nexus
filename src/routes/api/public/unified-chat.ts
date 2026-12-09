@@ -27,7 +27,7 @@ export const Route = createFileRoute("/api/public/unified-chat")({
       const emit = (data: object) => { try { controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`)); } catch { /* client disconnected; never replay side effects */ } };
       void (async () => {
         try {
-          const result = await runUnifiedChat(input.message, context, (stage) => emit({ type: "progress", stage }));
+          const result = await runUnifiedChat(input.message, context, (stage) => emit({ type: "progress", stage }), input.attachments);
           const { error } = await context.supabase.from("network_messages").insert({ id: replyId, user_id: context.userId, who: "AbanoubAI", content: result.text.slice(0, 50000), tools: JSON.parse(JSON.stringify(result.tools)), is_error: false });
           if (error) throw new Error("وصل الرد لكن تعذر حفظه؛ لا تُعد تنفيذ الطلب تلقائيًا.");
           emit({ type: "result", id: replyId, ...result });
