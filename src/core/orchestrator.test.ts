@@ -16,4 +16,17 @@ describe("unified orchestrator", () => {
   it("preserves an expert failure without inventing success", async () => { const result = await orchestrate("task", roster, dependencies({ ask: async () => { throw new Error("provider"); } })); expect(result.errors.length).toBe(2); expect(result.reviewed).toBe(false); expect(result.text).toContain("تعذر رد تخصص"); });
   it("reports inaccessible roster rather than inventing 162 workers", async () => { const result = await orchestrate("task", [], dependencies({ synthesize: async () => "manager only" })); expect(result.experts).toEqual([]); expect(result.errors[0]).toContain("غير متاحة"); });
   it("rejects empty final output", async () => { await expect(orchestrate("task", [], dependencies({ synthesize: async () => "" }))).rejects.toThrow("نتيجة"); });
+  it("rotates temporary specialist slots and runs two bounded debate rounds", async () => {
+    const slots: number[] = [];
+    const rounds: number[] = [];
+    const result = await orchestrate("task", roster, dependencies({
+      plan: async () => ({ experts: ["employee-0", "employee-1"], review: true, rounds: 2 }),
+      ask: async (_expert, _request, slot) => { slots.push(slot); return `analysis-${slot}`; },
+      review: async (_request, _responses, round) => { rounds.push(round); return `review-${round}`; },
+    }));
+    expect(slots).toEqual([0, 1]);
+    expect(rounds).toEqual([0, 1]);
+    expect(result.reviewed).toBe(true);
+  });
+
 });
