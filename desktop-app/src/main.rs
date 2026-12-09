@@ -340,7 +340,25 @@ async fn extract_attachment(app: AppHandle, filename: String, encoded: String) -
     if encoded.len()>80_000_000 { return Err("الملف أكبر من الحد المحلي الحالي (60MB تقريبًا)".into()); }
     let bytes=base64::engine::general_purpose::STANDARD.decode(encoded).map_err(|_|"بيانات الملف غير صالحة".to_string())?;
     let lower=filename.to_lowercase();
-    let extracted=if lower.ends_with(".pdf") {
+    let extracted=if lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg") || lower.ends_with(".bmp") || lower.ends_with(".tif") || lower.ends_with(".tiff") {
+        let resource=app.path().resource_dir().map_err(|e|e.to_string())?;
+        let root=resource.join("binaries").join("tesseract");
+        let exe=root.join("tesseract.exe");
+        if !exe.exists() { return Err("محرك OCR المحلي غير موجود في حزمة التطبيق".into()); }
+        let ext=lower.rsplit('.').next().unwrap_or("png");
+        let (_,dir)=app_dirs(&app)?;
+        let image_path=dir.join(format!("image-{}.{}",std::process::id(),ext));
+        tokio::fs::write(&image_path,&bytes).await.map_err(|e|e.to_string())?;
+        let image2=image_path.clone(); let root2=root.clone();
+        let output=tokio::task::spawn_blocking(move || {
+            let result=Command::new(exe).arg(&image2).arg("stdout").arg("-l").arg("ara+eng").arg("--psm").arg("3").env("TESSDATA_PREFIX",&root2).output().map_err(|e|format!("تعذر تشغيل OCR المحلي: {e}"))?;
+            let _=fs::remove_file(&image2);
+            if !result.status.success() { return Err(format!("فشل OCR: {}",String::from_utf8_lossy(&result.stderr).chars().take(300).collect::<String>())); }
+            Ok(String::from_utf8_lossy(&result.stdout).trim().to_string())
+        }).await.map_err(|e|e.to_string())??;
+        if output.trim().is_empty() { return Err("لم يتمكن OCR من استخراج نص واضح من الصورة. التحليل البصري الدلالي الكامل غير متاح بعد.".into()); }
+        format!("[نص مستخرج محليًا من الصورة {filename} باستخدام OCR؛ ليس وصفًا بصريًا للمشهد]\n{output}")
+    } else if lower.ends_with(".pdf") {
         pdf_extract::extract_text_from_mem(&bytes).map_err(|e|format!("تعذر استخراج نص PDF محليًا: {e}"))?
     } else if lower.ends_with(".docx") {
         let mut archive=zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e|format!("ملف Word غير صالح: {e}"))?;
