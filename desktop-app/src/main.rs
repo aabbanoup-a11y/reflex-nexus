@@ -253,8 +253,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
     let memories = {
         let mut s=conn.prepare("SELECT content FROM memories ORDER BY id DESC LIMIT 12").map_err(|e|e.to_string())?;
         let rows=s.query_map([],|r|r.get::<_,String>(0)).map_err(|e|e.to_string())?;
-        rows.filter_map(Result::ok).collect::<Vec<_>>().join("
-")
+        rows.filter_map(Result::ok).collect::<Vec<_>>().join("\n")
     };
     let system = format!("أنت مساعد AbanoubAI المحلي. أجب بالعربية بوضوح. لا تدّع تنفيذ أدوات أو اتصال بالإنترنت. استخدم الذكريات التالية عند صلتها بالسؤال: {memories}");
     let mut messages = vec![serde_json::json!({"role":"system","content":system})];
@@ -266,21 +265,9 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
     let llama_text = llama.map_err(|e| format!("Llama: {e}"))?;
     let synthesis = vec![
       serde_json::json!({"role":"system","content":"أنت منسق النموذجين المحليين. ادمج أفضل ما في الردين، صحح التعارضات، ولا تخترع حقائق. أجب للمستخدم بالعربية مباشرة."}),
-      serde_json::json!({"role":"user","content":format!("سؤال المستخدم: {message}
-
-مسودة Qwen:
-{qwen_text}
-
-مسودة Llama:
-{llama_text}
-
-اكتب إجابة موحدة دقيقة ومختصرة.")})
+      serde_json::json!({"role":"user","content":format!("سؤال المستخدم: {message}\n\nمسودة Qwen:\n{qwen_text}\n\nمسودة Llama:\n{llama_text}\n\nاكتب إجابة موحدة دقيقة ومختصرة.")})
     ];
-    let answer = ask_local(QWEN_PORT, &synthesis, 420).await.unwrap_or_else(|_| format!("Qwen:
-{qwen_text}
-
-Llama:
-{llama_text}"));
+    let answer = ask_local(QWEN_PORT, &synthesis, 420).await.unwrap_or_else(|_| format!("Qwen:\n{qwen_text}\n\nLlama:\n{llama_text}"));
     conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'qwen-0.5b+llama-1b')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
     Ok(ChatReply{text:answer,model:"Qwen + Llama (collaborative)".into()})
 }
