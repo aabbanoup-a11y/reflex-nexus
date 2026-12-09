@@ -6,6 +6,7 @@ const dependencies = (overrides: Partial<TeamDependencies> = {}): TeamDependenci
 describe("unified orchestrator", () => {
   it("rejects invalid and empty messages", () => { expect(ChatRequest.safeParse({ id: "not-uuid", message: "" }).success).toBe(false); });
   it("accepts owner-scoped attachment metadata without exposing model selection", () => { expect(ChatRequest.safeParse({ id: crypto.randomUUID(), message: "حلل الصورة", attachments: [{ path: "u/user-id/file.png", mime: "image/png", name: "file.png" }] }).success).toBe(true); });
+  it("rejects more than ten attachments per request", () => { expect(ChatRequest.safeParse({ id: crypto.randomUUID(), message: "حلل الملفات", attachments: Array.from({ length: 11 }, (_, i) => ({ path: `u/user-id/${i}.png`, mime: "image/png", name: `${i}.png` })) }).success).toBe(false); });
 
   it("uses at most three existing experts instead of all 162", async () => { let calls = 0; const result = await orchestrate("task", roster, dependencies({ ask: async () => { calls++; return "analysis"; } })); expect(calls).toBe(2); expect(result.experts).toEqual(["employee-0", "employee-1"]); });
   it("rejects a fabricated employee", async () => { await expect(orchestrate("task", roster, dependencies({ plan: async () => ({ experts: ["fictional"] }) }))).rejects.toThrow("غير موجود"); });
