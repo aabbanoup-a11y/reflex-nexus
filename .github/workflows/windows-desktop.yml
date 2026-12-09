@@ -82,6 +82,26 @@ jobs:
           New-Item -ItemType Directory -Force desktop-app/binaries | Out-Null
           Copy-Item $exe.FullName desktop-app/binaries/ffmpeg.exe -Force
           Get-Item desktop-app/binaries/ffmpeg.exe | Format-List Name,Length
+      - name: Bundle offline Arabic Piper speech synthesis
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri 'https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip' -OutFile build/piper.zip
+          Expand-Archive -Path build/piper.zip -DestinationPath build/piper -Force
+          $exe = Get-ChildItem build/piper -Filter piper.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { throw 'piper.exe was not found in release archive' }
+          $target = 'desktop-app/binaries/piper/runtime'
+          New-Item -ItemType Directory -Force $target | Out-Null
+          Copy-Item "$($exe.Directory.FullName)\*" $target -Recurse -Force
+          $voices = 'desktop-app/binaries/piper/voices'
+          New-Item -ItemType Directory -Force $voices | Out-Null
+          $base = 'https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ar/ar_JO/kareem/medium'
+          Invoke-WebRequest -Uri "$base/ar_JO-kareem-medium.onnx" -OutFile "$voices/ar_JO-kareem-medium.onnx"
+          Invoke-WebRequest -Uri "$base/ar_JO-kareem-medium.onnx.json" -OutFile "$voices/ar_JO-kareem-medium.onnx.json"
+          $piper = Get-ChildItem $target -Filter piper.exe -Recurse | Select-Object -First 1
+          if (-not $piper) { throw 'Bundled Piper executable missing after staging' }
+          'هذا اختبار صوت عربي محلي من أبنوب ايه آي.' | & $piper.FullName --model "$voices/ar_JO-kareem-medium.onnx" --config "$voices/ar_JO-kareem-medium.onnx.json" --output_file build/arabic-tts-smoke.wav
+          if (-not (Test-Path 'build/arabic-tts-smoke.wav') -or (Get-Item 'build/arabic-tts-smoke.wav').Length -lt 10000) { throw 'Arabic Piper synthesis smoke test failed' }
+          Write-Host 'PASS Arabic offline speech synthesis'
       - name: Bundle local Tesseract OCR with Arabic and English data
         shell: pwsh
         run: |
