@@ -1,8 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { HomeDashboard } from "@/components/HomeDashboard";
+import { UnifiedChat } from "@/components/UnifiedChat";
 
 export const Route = createFileRoute("/")({
-  component: HomeDashboard,
+  component: UnifiedChat,
   head: () => ({
     meta: [
       { title: "AbanoubAI — مساحة العمل الشخصية" },
