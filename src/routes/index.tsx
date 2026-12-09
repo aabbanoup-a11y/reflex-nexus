@@ -1,14 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { HomeDashboard } from "@/components/HomeDashboard";
+import { UnifiedChat } from "@/components/UnifiedChat";
 
 export const Route = createFileRoute("/")({
-  component: HomeDashboard,
+  component: UnifiedChat,
   head: () => ({
     meta: [
-      { title: "AbanoubAI — مساحة العمل الشخصية" },
-      { name: "description", content: "مركز واحد لفهم أهدافك وتخطيطها وتنفيذها ومراجعة النتائج." },
-      { property: "og:title", content: "AbanoubAI — مساحة العمل الشخصية" },
-      { property: "og:description", content: "Personal Intelligence & Execution OS" },
+      { title: "AbanoubAI — المحادثة الموحدة" },
+      { name: "description", content: "مساحة واحدة لطلب المهام من AbanoubAI وتنسيق النماذج والموظفين والأدوات داخليًا." },
+      { property: "og:title", content: "AbanoubAI — المحادثة الموحدة" },
+      { property: "og:description", content: "One chat. One coordinated AI team." },
     ],
   }),
 });

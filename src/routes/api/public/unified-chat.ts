@@ -13,7 +13,7 @@ export const Route = createFileRoute("/api/public/unified-chat")({
     hash[6] = ((hash[6] ?? 0) & 15) | 64; hash[8] = ((hash[8] ?? 0) & 63) | 128;
     const h = Array.from(hash.slice(0, 16), (x) => x.toString(16).padStart(2, "0")).join("");
     const replyId = `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;
-    const saved = await context.supabase.from("network_messages").insert({ id: input.id, user_id: context.userId, who: "me", content: input.message });
+    const saved = await context.supabase.from("network_messages").insert({ id: input.id, user_id: context.userId, who: "me", content: input.message || input.attachments.map((item) => item.name).join(", "), tools: { attachments: input.attachments } });
     if (saved.error) {
       if (saved.error.code === "23505") {
         const previous = await context.supabase.from("network_messages").select("content,is_error").eq("id", replyId).eq("user_id", context.userId).maybeSingle();
@@ -27,7 +27,7 @@ export const Route = createFileRoute("/api/public/unified-chat")({
       const emit = (data: object) => { try { controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`)); } catch { /* client disconnected; never replay side effects */ } };
       void (async () => {
         try {
-          const result = await runUnifiedChat(input.message, context, (stage) => emit({ type: "progress", stage }));
+          const result = await runUnifiedChat(input.message, context, (stage) => emit({ type: "progress", stage }), input.attachments);
           const { error } = await context.supabase.from("network_messages").insert({ id: replyId, user_id: context.userId, who: "AbanoubAI", content: result.text.slice(0, 50000), tools: JSON.parse(JSON.stringify(result.tools)), is_error: false });
           if (error) throw new Error("وصل الرد لكن تعذر حفظه؛ لا تُعد تنفيذ الطلب تلقائيًا.");
           emit({ type: "result", id: replyId, ...result });

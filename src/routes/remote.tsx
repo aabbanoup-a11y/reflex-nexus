@@ -1,3 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { WorkspacePlaceholder } from "@/components/WorkspacePlaceholder";
-export const Route = createFileRoute("/remote")({ component: () => <WorkspacePlaceholder title="Remote" description="مساحة التحكم والاتصال بالأجهزة عن بعد." /> });
+import { UnifiedChat } from "@/components/UnifiedChat";
+
+export const Route = createFileRoute("/remote")({
+  component: UnifiedChat,
+  head: () => ({ meta: [{ title: "AbanoubAI — تنفيذ أوامر الأجهزة" }] }),
+});
