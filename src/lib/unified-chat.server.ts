@@ -68,13 +68,13 @@ async function loadAttachmentParts(attachments: ChatAttachment[], context: Reque
   const parts: ModelPart[] = [];
   const extractedText: string[] = [];
   for (const attachment of attachments) {
-    if (!attachment.path.startsWith(`${context.userId}/`) || attachment.path.includes("..") || attachment.path.includes("\\\\")) {
+    if (!attachment.path.startsWith(`u/${context.userId}/`) || attachment.path.includes("..") || attachment.path.includes("\\\\")) {
       throw new Error("مسار مرفق غير مصرح به لهذا الحساب.");
     }
     const mime = attachment.mime.toLowerCase();
     const supported = mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/") || mime === "application/pdf" || mime === "text/plain";
     if (!supported) throw new Error(`نوع المرفق غير مدعوم: ${attachment.name}`);
-    const { data: blob, error } = await context.supabase.storage.from("chat-uploads").download(attachment.path);
+    const { data: blob, error } = await context.supabase.storage.from("artifacts").download(attachment.path);
     if (error || !blob) throw new Error(`تعذر قراءة المرفق ${attachment.name}. تحقق من صلاحية الملف.`);
     if (blob.size > 20 * 1024 * 1024) throw new Error(`المرفق ${attachment.name} يتجاوز حد التحليل البالغ 20 ميجابايت.`);
     if (mime === "text/plain") {
