@@ -195,16 +195,17 @@ capability({
 });
 
 capability({
-  id: "github.merge",
-  description: "يدمج فرع العمل بعد نجاح البناء فقط ويعيد commit الدمج الفعلي.",
+  id: "github.pull_request",
+  description: "ينشئ أو يعيد استخدام Pull Request بحالة Draft لفرع العمل؛ لا يدمج ولا ينشر.",
   inputSchema: z.object({ repo: z.string().min(3) }),
-  permissions: ["authenticated", "github:merge"],
-  risk: "destructive",
+  permissions: ["authenticated", "github:pull-request:create"],
+  risk: "sensitive",
   handler: async (input) => {
-    const result = await network.ghMerge(input.repo);
-    return verified(`تم الدمج بعد نجاح البناء: ${result.merge_commit_sha}`, "أكد GitHub عملية الدمج", { link: result.url });
+    const result = await network.ghCreateDraftPullRequest(input.repo);
+    return verified(`Draft PR #${result.number} جاهز للمراجعة`, `أكد GitHub الرابط: ${result.url}. لا يحدث دمج أو نشر.`, { link: result.url });
   },
 });
+
 
 capability({
   id: "cloudflare.read",
