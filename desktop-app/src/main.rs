@@ -18,7 +18,8 @@ use tokio::{io::AsyncWriteExt, time::sleep};
 
 const QWEN_PORT: u16 = 39281;
 const LLAMA_PORT: u16 = 39282;
-fn port_for(id: &str) -> Result<u16, String> { match id { "qwen-0.5b" => Ok(QWEN_PORT), "llama-1b" => Ok(LLAMA_PORT), _ => Err("النموذج غير معروف".into()) } }
+const QWEN3_PORT: u16 = 39283;
+fn port_for(id: &str) -> Result<u16, String> { match id { "qwen-0.5b" => Ok(QWEN_PORT), "llama-1b" => Ok(LLAMA_PORT), "qwen3-0.6b" => Ok(QWEN3_PORT), _ => Err("النموذج غير معروف".into()) } }
 
 #[derive(Clone, Serialize)]
 struct ModelInfo {
@@ -39,9 +40,10 @@ struct ModelSpec {
     repo: &'static str,
     revision: &'static str,
     license: &'static str,
+    sha256: Option<&'static str>,
 }
 
-const MODELS: [ModelSpec; 2] = [
+const MODELS: [ModelSpec; 3] = [
     ModelSpec {
         id: "qwen-0.5b",
         name: "Qwen2.5 0.5B Instruct",
@@ -50,6 +52,7 @@ const MODELS: [ModelSpec; 2] = [
         repo: "second-state/Qwen2.5-0.5B-Instruct-GGUF",
         revision: "fe598d5622c0990fbe85cfab3d02550fb3e6682d",
         license: "Apache-2.0",
+        sha256: None,
     },
     ModelSpec {
         id: "llama-1b",
@@ -59,6 +62,17 @@ const MODELS: [ModelSpec; 2] = [
         repo: "bartowski/Llama-3.2-1B-Instruct-GGUF",
         revision: "067b946cf014b7c697f3654f621d577a3e3afd1c",
         license: "Llama 3.2 Community License",
+        sha256: None,
+    },
+    ModelSpec {
+        id: "qwen3-0.6b",
+        name: "Qwen3 0.6B Instruct — بديل اختياري",
+        filename: "Qwen_Qwen3-0.6B-Q4_K_M.gguf",
+        bytes: 484_220_320,
+        repo: "bartowski/Qwen_Qwen3-0.6B-GGUF",
+        revision: "7bcae0bc7b0606f1e948f8cdb31b98a2c10635db",
+        license: "Apache-2.0",
+        sha256: Some("4c42fc7355a3c2df336e365cfdb3462ca41e34ca"),
     },
 ];
 
@@ -228,6 +242,12 @@ async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
         hasher.update(&buffer[..n]);
     }
     let digest = hex::encode(hasher.finalize());
+    if let Some(expected) = model.sha256 {
+        if digest != expected {
+            let _ = fs::remove_file(&final_path);
+            return Err("فشل التحقق من SHA-256 للنموذج؛ تم حذف الملف غير المطابق".into());
+        }
+    }
     let mut conn = db(&app)?;
     conn.execute("INSERT OR REPLACE INTO model_registry(id,file_name,bytes,sha256,revision) VALUES(?1,?2,?3,?4,?5)",
         params![model.id, model.filename, model.bytes, digest, model.revision]).map_err(|e| e.to_string())?;
@@ -261,11 +281,12 @@ async fn ensure_server(app: &AppHandle, state: &RuntimeState, id: &str) -> Resul
     drop(children);
     if !running {
         let exe = server_path(app)?;
-        let child = Command::new(exe)
-            .arg("--model").arg(&path).arg("--host").arg("127.0.0.1").arg("--port").arg(port.to_string())
+        let mut command = Command::new(exe);
+        command.arg("--model").arg(&path).arg("--host").arg("127.0.0.1").arg("--port").arg(port.to_string())
             .arg("--ctx-size").arg("1024").arg("--threads").arg("2").arg("--threads-batch").arg("2")
-            .arg("--n-gpu-layers").arg("0").arg("--no-webui")
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .arg("--n-gpu-layers").arg("0").arg("--no-webui");
+        if id == "qwen3-0.6b" { command.arg("--jinja"); }
+        let child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
             .spawn().map_err(|e| format!("تعذر تشغيل النموذج المحلي {}: {e}", model.name))?;
         state.children.lock().map_err(|e| e.to_string())?.insert(id.to_string(), child);
     }
@@ -295,8 +316,9 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
     // Probe both engines independently before deciding how to answer.
     let qwen_ready = ensure_server(&app, &state, "qwen-0.5b").await.is_ok();
     let llama_ready = ensure_server(&app, &state, "llama-1b").await.is_ok();
-    if !qwen_ready && !llama_ready {
-        return Err("النموذجان المحليان غير جاهزين. افتح مدير النماذج وتأكد من تنزيلهما وتوفر مساحة الذاكرة.".into());
+    let qwen3_ready = !qwen_ready && !llama_ready && ensure_server(&app, &state, "qwen3-0.6b").await.is_ok();
+    if !qwen_ready && !llama_ready && !qwen3_ready {
+        return Err("النماذج المحلية غير جاهزة. نزّل Qwen وLlama الأساسيين أو Qwen3 البديل الاختياري.".into());
     }
     let mut conn = db(&app)?;
     let conversation_id = "local-default";
@@ -315,6 +337,11 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
     let system = format!("أنت مساعد AbanoubAI المحلي. أجب بالعربية بوضوح. لا تدّع تنفيذ أدوات أو اتصال بالإنترنت. استخدم الذكريات التالية عند صلتها بالسؤال: {memories}");
     let mut messages = vec![serde_json::json!({"role":"system","content":system})];
     messages.extend(history);
+    if qwen3_ready && !qwen_ready && !llama_ready {
+        let answer = ask_local(QWEN3_PORT, &messages, 420).await?;
+        conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'qwen3-0.6b-fallback')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
+        return Ok(ChatReply{text:answer,model:"Qwen3 0.6B (بديل محلي)".into()});
+    }
     let qwen_messages = messages.clone();
     let llama_messages = messages.clone();
     let (qwen_result, llama_result) = match (qwen_ready, llama_ready) {
@@ -327,7 +354,13 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
     let llama_text = llama_result.unwrap_or_default();
     let both_answered = !qwen_text.is_empty() && !llama_text.is_empty();
     if qwen_text.is_empty() && llama_text.is_empty() {
-        return Err("لم يتمكن أي من المحركين المحليين من إنتاج رد. أعد المحاولة بعد فحص حالة النماذج.".into());
+        stop_child(&state);
+        if ensure_server(&app, &state, "qwen3-0.6b").await.is_ok() {
+            let answer = ask_local(QWEN3_PORT, &messages, 420).await?;
+            conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'qwen3-0.6b-fallback')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
+            return Ok(ChatReply{text:answer,model:"Qwen3 0.6B (بديل محلي)".into()});
+        }
+        return Err("تعذر على النماذج المحلية إنتاج رد؛ لم ينجح البديل الاحتياطي أيضًا.".into());
     }
     if !both_answered {
         let answer = if !qwen_text.is_empty() { qwen_text.clone() } else { llama_text.clone() };
@@ -651,7 +684,7 @@ fn get_local_status(app: AppHandle, state: State<'_, RuntimeState>) -> Result<se
     let active=state.children.lock().map_err(|e|e.to_string())?.keys().cloned().collect::<Vec<_>>();
     let installed=MODELS.iter().filter(|m|model_path(&dir,m).metadata().map(|x|x.len()==m.bytes).unwrap_or(false)).count();
     let whisper_model_installed=dir.join("ggml-tiny.bin").metadata().map(|m|m.len()>50_000_000).unwrap_or(false);
-    Ok(serde_json::json!({"offline_database":"ready","installed_models":installed,"active_models":active,"whisper_model_installed":whisper_model_installed,"memories":memories,"feedback_records":feedback,"auto_memory":true,"auto_training":false,"improvement":"local memory extraction + feedback + retrieval; model weights remain unchanged"}))
+    Ok(serde_json::json!({"offline_database":"ready","installed_models":installed,"available_models":MODELS.len(),"active_models":active,"whisper_model_installed":whisper_model_installed,"memories":memories,"feedback_records":feedback,"auto_memory":true,"auto_training":false,"improvement":"local memory extraction + feedback + retrieval; model weights remain unchanged"}))
 }
 
 #[tauri::command]
