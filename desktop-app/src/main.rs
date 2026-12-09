@@ -90,6 +90,12 @@ struct ChatReply {
 #[derive(Serialize)]
 struct MemoryItem { id: i64, content: String, source: String, created_at: String }
 
+#[derive(Serialize, Deserialize, Clone)]
+struct MemoryBackupItem { content: String, source: String, created_at: String }
+
+#[derive(Serialize, Deserialize)]
+struct MemoryBackup { format: String, version: u32, exported_at: String, memories: Vec<MemoryBackupItem> }
+
 #[derive(Serialize)]
 struct ScheduledTask { id: i64, title: String, due_at: i64, repeat_seconds: i64, enabled: bool, last_fired: Option<i64> }
 
@@ -329,11 +335,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
     let rows = stmt.query_map([conversation_id], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(|e| e.to_string())?;
     for row in rows { let (role,content)=row.map_err(|e| e.to_string())?; history.push(serde_json::json!({"role":role,"content":content})); }
     history.reverse();
-    let memories = {
-        let mut s=conn.prepare("SELECT content FROM memories ORDER BY id DESC LIMIT 12").map_err(|e|e.to_string())?;
-        let rows=s.query_map([],|r|r.get::<_,String>(0)).map_err(|e|e.to_string())?;
-        rows.filter_map(Result::ok).collect::<Vec<_>>().join("\n")
-    };
+    let memories = search_memories_conn(&conn, &message, 8)?.join("\n");
     let system = format!("أنت مساعد AbanoubAI المحلي. أجب بالعربية بوضوح. لا تدّع تنفيذ أدوات أو اتصال بالإنترنت. استخدم الذكريات التالية عند صلتها بالسؤال: {memories}");
     let mut messages = vec![serde_json::json!({"role":"system","content":system})];
     messages.extend(history);
@@ -577,6 +579,74 @@ async fn transcribe_audio(app: AppHandle, wav_base64: String) -> Result<String, 
     Ok(result)
 }
 
+fn rebuild_memory_index(conn: &Connection) -> Result<(), String> {
+    conn.execute("DELETE FROM memory_search", []).map_err(|e| e.to_string())?;
+    conn.execute("INSERT INTO memory_search(content) SELECT content FROM memories", []).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn search_memories_conn(conn: &Connection, query: &str, limit: usize) -> Result<Vec<String>, String> {
+    let terms = query.split_whitespace()
+        .map(|part| part.chars().filter(|c| c.is_alphanumeric()).collect::<String>())
+        .filter(|term| term.chars().count() >= 2)
+        .take(12)
+        .collect::<Vec<_>>();
+    if terms.is_empty() {
+        let mut stmt = conn.prepare("SELECT content FROM memories ORDER BY id DESC LIMIT ?1").map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([limit as i64], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+        return rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string());
+    }
+    let expression = terms.iter().map(|term| format!("\"{}\"", term.replace('"', ""))).collect::<Vec<_>>().join(" OR ");
+    let mut stmt = conn.prepare("SELECT content FROM memory_search WHERE memory_search MATCH ?1 ORDER BY rank LIMIT ?2").map_err(|e| e.to_string())?;
+    let rows = stmt.query_map(params![expression, limit as i64], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_memories(app: AppHandle) -> Result<String, String> {
+    let conn = db(&app)?;
+    let mut stmt = conn.prepare("SELECT content,source,created_at FROM memories ORDER BY id").map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], |r| Ok(MemoryBackupItem { content: r.get(0)?, source: r.get(1)?, created_at: r.get(2)? })).map_err(|e| e.to_string())?;
+    let memories = rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+    serde_json::to_string_pretty(&MemoryBackup {
+        format: "abanoubai-memory-backup".into(), version: 1,
+        exported_at: chrono_free_utc_timestamp(), memories
+    }).map_err(|e| e.to_string())
+}
+
+fn chrono_free_utc_timestamp() -> String {
+    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    format!("unix:{seconds}")
+}
+
+#[tauri::command]
+fn import_memories(app: AppHandle, backup_json: String, replace_existing: bool) -> Result<usize, String> {
+    if backup_json.len() > 5_000_000 { return Err("ملف النسخة الاحتياطية أكبر من الحد المسموح (5MB)".into()); }
+    let backup: MemoryBackup = serde_json::from_str(&backup_json).map_err(|e| format!("ملف النسخة الاحتياطية غير صالح: {e}"))?;
+    if backup.format != "abanoubai-memory-backup" || backup.version != 1 { return Err("صيغة أو إصدار النسخة الاحتياطية غير مدعوم".into()); }
+    if backup.memories.len() > 10000 { return Err("عدد الذكريات يتجاوز الحد المسموح".into()); }
+    if backup.memories.iter().any(|m| m.content.trim().is_empty() || m.content.chars().count() > 1000) {
+        return Err("تحتوي النسخة على ذاكرة فارغة أو أطول من 1000 حرف".into());
+    }
+    let mut conn = db(&app)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    if replace_existing { tx.execute("DELETE FROM memories", []).map_err(|e| e.to_string())?; }
+    for memory in &backup.memories {
+        tx.execute("INSERT INTO memories(content,source,created_at) VALUES(?1,?2,?3)",
+            params![memory.content.trim(), memory.source.chars().take(40).collect::<String>(), memory.created_at.chars().take(40).collect::<String>()])
+            .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    rebuild_memory_index(&conn)?;
+    Ok(backup.memories.len())
+}
+
+#[tauri::command]
+fn search_memories(app: AppHandle, query: String, limit: Option<usize>) -> Result<Vec<String>, String> {
+    let conn = db(&app)?;
+    search_memories_conn(&conn, &query, limit.unwrap_or(8).clamp(1, 30))
+}
+
 #[tauri::command]
 fn list_memories(app: AppHandle) -> Result<Vec<MemoryItem>, String> {
     let conn=db(&app)?;
@@ -733,7 +803,7 @@ fn main() {
             Ok(())
         })
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates])
+        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,search_memories,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
