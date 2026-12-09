@@ -6,47 +6,48 @@ const cors = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Content-Type": "application/json",
 };
-const reply = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: cors });
+const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: cors });
 const env = (name: string) => Deno.env.get(name)?.trim() ?? "";
 type Message = { role: "user" | "assistant"; content: string };
+type ImageAttachment = { name: string; mime: string; dataUrl: string };
 
-type ImageAttachment = { name: string; mime: string; dataUrl: string };\nasync function cloudflareChat(model: string, messages: Message[], system: string, images: ImageAttachment[] = []) {
+function withImages(messages: Message[], images: ImageAttachment[]) {
+  if (!images.length) return messages;
+  return messages.map((item, index) => index === messages.length - 1
+    ? {
+        role: item.role,
+        content: [
+          { type: "text", text: item.content },
+          ...images.map((image) => ({ type: "image_url", image_url: { url: image.dataUrl } })),
+        ],
+      }
+    : item);
+}
+
+async function cloudflareChat(model: string, messages: Message[], system: string, images: ImageAttachment[] = []) {
   const token = env("CLOUDFLARE_API_TOKEN");
   const account = env("CLOUDFLARE_ACCOUNT_ID");
   if (!token || !account) throw new Error("Cloudflare AI is not configured");
-  const response = await fetch(
-    `https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${model}`,
-    {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        messages: [{ role: "system", content: system }, ...messages],
-        max_tokens: 1400,
-      }),
-      signal: AbortSignal.timeout(30000),
-    },
-  );
+  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${model}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ messages: [{ role: "system", content: system }, ...withImages(messages, images)], max_tokens: 1400 }),
+    signal: AbortSignal.timeout(30000),
+  });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok || data.success === false) {
-    throw new Error(`Cloudflare AI ${response.status}: ${JSON.stringify(data.errors ?? "request failed").slice(0, 180)}`);
-  }
+  if (!response.ok || data.success === false) throw new Error(`Cloudflare AI ${response.status}: ${JSON.stringify(data.errors ?? "request failed").slice(0, 180)}`);
   const text = String(data.result?.response ?? data.result?.choices?.[0]?.message?.content ?? "").trim();
   if (!text) throw new Error("Cloudflare AI returned an empty response");
   return text;
 }
 
-async function openAiChat(messages: Message[], system: string) {
+async function openAiChat(messages: Message[], system: string, images: ImageAttachment[] = []) {
   const key = env("OPENAI_API_KEY");
   if (!key) throw new Error("OpenAI is not configured");
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: "gpt-4.1-mini",
-      messages: [{ role: "system", content: system }, ...messages],
-      max_tokens: 1400,
-    }),
+    body: JSON.stringify({ model: "gpt-4.1-mini", messages: [{ role: "system", content: system }, ...withImages(messages, images)], max_tokens: 1400 }),
     signal: AbortSignal.timeout(30000),
   });
   const data = await response.json().catch(() => ({}));
@@ -63,7 +64,6 @@ Deno.serve(async (req: Request) => {
   try {
     const raw = await req.text();
     if (raw.length > 24 * 1024 * 1024) return reply(413, { error: "REQUEST_TOO_LARGE" });
-
     const url = env("SUPABASE_URL");
     const apiKey = env("SUPABASE_ANON_KEY") || env("SUPABASE_PUBLISHABLE_KEY");
     const authorization = req.headers.get("Authorization") ?? "";
@@ -79,10 +79,19 @@ Deno.serve(async (req: Request) => {
     let input: unknown;
     try { input = JSON.parse(raw); } catch { return reply(400, { error: "INVALID_JSON" }); }
     if (!input || typeof input !== "object" || Array.isArray(input)) return reply(400, { error: "INVALID_BODY" });
-
     const body = input as Record<string, unknown>;
     const message = typeof body.message === "string" ? body.message.trim() : "";
-    if (!message || message.length > 12000) return reply(400, { error: "MESSAGE_LENGTH_INVALID" });
+    if (message.length > 12000) return reply(400, { error: "MESSAGE_LENGTH_INVALID" });
+    const images: ImageAttachment[] = Array.isArray(body.attachments) ? body.attachments.flatMap((item) => {
+      if (!item || typeof item !== "object") return [];
+      const file = item as Record<string, unknown>;
+      if (typeof file.name !== "string" || typeof file.mime !== "string" || typeof file.dataUrl !== "string") return [];
+      if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.mime)) return [];
+      if (!file.dataUrl.startsWith(`data:${file.mime};base64,`) || file.dataUrl.length > 8_000_000) return [];
+      return [{ name: file.name.slice(0, 180), mime: file.mime, dataUrl: file.dataUrl }];
+    }) : [];
+    if (Array.isArray(body.attachments) && body.attachments.length !== images.length) return reply(400, { error: "ATTACHMENT_INVALID" });
+    if (!message && !images.length) return reply(400, { error: "MESSAGE_OR_IMAGE_REQUIRED" });
 
     const history: Message[] = Array.isArray(body.history)
       ? body.history.slice(-12).flatMap((item): Message[] => {
@@ -93,24 +102,23 @@ Deno.serve(async (req: Request) => {
           return content ? [{ role: entry.role, content }] : [];
         })
       : [];
-    const messages = [...history, { role: "user" as const, content: message }];\n    const attachments: ImageAttachment[] = Array.isArray(body.attachments) ? body.attachments.flatMap((item) => {\n      if (!item || typeof item !== "object") return [];\n      const file = item as Record<string, unknown>;\n      if (typeof file.name !== "string" || typeof file.mime !== "string" || typeof file.dataUrl !== "string") return [];\n      if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.mime) || !file.dataUrl.startsWith(`data:${file.mime};base64,`) || file.dataUrl.length > 8_000_000) return [];\n      return [{ name: file.name.slice(0, 180), mime: file.mime, dataUrl: file.dataUrl }];\n    }) : [];\n    if (Array.isArray(body.attachments) && body.attachments.length !== attachments.length) return reply(400, { error: "ATTACHMENT_INVALID" });
+    const messages = [...history, { role: "user" as const, content: message || "حلل الصور المرفقة وأجب عنها." }];
     const system = typeof body.system === "string" && body.system.trim()
       ? body.system.trim().slice(0, 8000)
-      : "أنت AbanoubAI، مساعد عملي يجيب بلغة المستخدم. كن دقيقًا، صرّح بعدم اليقين، ولا تدّع تنفيذ أي إجراء على الجهاز أو الخدمات ما لم يتم التحقق منه. اطلب موافقة واضحة قبل الإجراءات الخارجية أو التي تغيّر بيانات أو إعدادات.";
+      : "أنت AbanoubAI، مساعد عملي يجيب بلغة المستخدم. كن دقيقًا، صرّح بعدم اليقين، ولا تدّع تنفيذ إجراء ما لم يتم التحقق منه.";
 
-    const cloudModels = [
-      "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-      "@cf/qwen/qwen3-30b-a3b-fp8",
-    ];
+    const cloudModels = images.length
+      ? ["@cf/meta/llama-3.2-11b-vision-instruct"]
+      : ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/qwen/qwen3-30b-a3b-fp8"];
     const attempts = await Promise.all(cloudModels.map(async (model) => {
-      try { return { model, ok: true, text: await cloudflareChat(model, messages, system, attachments) }; }
+      try { return { model, ok: true, text: await cloudflareChat(model, messages, system, images) }; }
       catch (error) { return { model, ok: false, error: error instanceof Error ? error.message : "request failed" }; }
     }));
     const successful = attempts.filter((item): item is { model: string; ok: true; text: string } => item.ok);
 
     if (!successful.length) {
       try {
-        const text = await openAiChat(messages, system);
+        const text = await openAiChat(messages, system, images);
         return reply(200, { answer: text, provider: "openai", models: attempts.map(({ model, ok }) => ({ model, ok })) });
       } catch (error) {
         return reply(503, {
@@ -123,18 +131,14 @@ Deno.serve(async (req: Request) => {
 
     const answer = successful.length === 1
       ? successful[0]!.text
-      : await cloudflareChat(
-          cloudModels[0]!,
-          [{ role: "user", content: JSON.stringify({
-            question: message,
-            responses: successful.map((item) => ({ model: item.model, answer: item.text })),
-          }) }],
-          "ادمج إجابات النماذج في إجابة واحدة دقيقة بلغة المستخدم. عالج الاختلافات، احذف التكرار، ولا تضف ادعاءات غير موجودة في الإجابات.",
-        ).catch(() => successful[0]!.text);
+      : await cloudflareChat(cloudModels[0]!, [{
+          role: "user",
+          content: JSON.stringify({ question: message, responses: successful.map((item) => ({ model: item.model, answer: item.text })) }),
+        }], "ادمج إجابات النماذج في إجابة واحدة دقيقة بلغة المستخدم. عالج الاختلافات واحذف التكرار ولا تضف ادعاءات غير موجودة.").catch(() => successful[0]!.text);
 
     return reply(200, {
       answer,
-      provider: "cloudflare",
+      provider: images.length ? "cloudflare-vision" : "cloudflare",
       synthesized: successful.length > 1,
       models: attempts.map((item) => ({ model: item.model, ok: item.ok })),
     });
