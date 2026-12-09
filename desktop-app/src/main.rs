@@ -273,6 +273,29 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
     ];
     let answer = ask_local(QWEN_PORT, &synthesis, 420).await.unwrap_or_else(|_| format!("Qwen:\n{qwen_text}\n\nLlama:\n{llama_text}"));
     conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'qwen-0.5b+llama-1b')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
+
+    // Extract only durable, non-sensitive facts explicitly stated by the user.
+    // This updates local memory/retrieval; it does not train or modify model weights.
+    let memory_request = vec![
+        serde_json::json!({"role":"system","content":"استخرج من رسالة المستخدم وحدها حقائق دائمة صرّح بها مباشرة وتفيد في تخصيص المساعدة لاحقًا، مثل تفضيلات التعلم أو أهداف ومعلومات المشروع الجاري. أخرج JSON array من strings فقط. لا تستنتج. لا تحفظ كلمات مرور أو مفاتيح أو بيانات اتصال أو معلومات صحية أو حساسة أو تفاصيل مؤقتة. إذا لا توجد حقيقة مناسبة أخرج []."}),
+        serde_json::json!({"role":"user","content":message})
+    ];
+    if let Ok(raw) = ask_local(LLAMA_PORT, &memory_request, 180).await {
+        let cleaned = raw.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
+        if let Ok(items) = serde_json::from_str::<Vec<String>>(cleaned) {
+            for item in items.into_iter().take(3) {
+                let value = item.trim();
+                if value.chars().count() < 12 || value.chars().count() > 300 { continue; }
+                let lower = value.to_lowercase();
+                if ["password","token","api key","كلمة المرور","مفتاح api","رقم الهاتف","عنوان المنزل"].iter().any(|x| lower.contains(x)) { continue; }
+                let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM memories WHERE content=?1)",[value],|r|r.get(0)).unwrap_or(false);
+                if !exists {
+                    conn.execute("INSERT INTO memories(content,source) VALUES(?1,'auto-model')",[value]).map_err(|e|e.to_string())?;
+                    conn.execute("INSERT INTO memory_search(content) VALUES(?1)",[value]).map_err(|e|e.to_string())?;
+                }
+            }
+        }
+    }
     Ok(ChatReply{text:answer,model:"Qwen + Llama (collaborative)".into()})
 }
 
@@ -301,7 +324,7 @@ fn get_local_status(app: AppHandle, state: State<'_, RuntimeState>) -> Result<se
     let feedback:i64=conn.query_row("SELECT COUNT(*) FROM feedback",[],|r|r.get(0)).map_err(|e|e.to_string())?;
     let active=state.children.lock().map_err(|e|e.to_string())?.keys().cloned().collect::<Vec<_>>();
     let installed=MODELS.iter().filter(|m|model_path(&dir,m).metadata().map(|x|x.len()==m.bytes).unwrap_or(false)).count();
-    Ok(serde_json::json!({"offline_database":"ready","installed_models":installed,"active_models":active,"memories":memories,"feedback_records":feedback,"auto_training":false,"improvement":"local memory + feedback + retrieval; model weights remain unchanged"}))
+    Ok(serde_json::json!({"offline_database":"ready","installed_models":installed,"active_models":active,"memories":memories,"feedback_records":feedback,"auto_memory":true,"auto_training":false,"improvement":"local memory extraction + feedback + retrieval; model weights remain unchanged"}))
 }
 
 #[tauri::command]
