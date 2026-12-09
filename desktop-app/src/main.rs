@@ -358,6 +358,30 @@ async fn ask_local(port: u16, messages: &[serde_json::Value], max_tokens: u32) -
     Ok(answer)
 }
 
+fn local_task_roles(message: &str) -> (String, String) {
+    let value = message.to_lowercase();
+    if ["code", "rust", "typescript", "javascript", "python", "api", "github", "supabase", "cloudflare", "كود", "برمجة", "برمج", "تطبيق", "مستودع"].iter().any(|x| value.contains(x)) {
+        ("مهندس برمجيات ومصمم حلول".into(), "مراجع كود مستقل ومدقق للثغرات والاختبارات".into())
+    } else if ["study", "lesson", "exam", "homework", "school", "تعلم", "مذاكرة", "درس", "امتحان", "واجب", "شرح"].iter().any(|x| value.contains(x)) {
+        ("مدرس متخصص يشرح ويضع خطة تعلم".into(), "مراجع تعليمي يختبر صحة الشرح ويكشف الفجوات".into())
+    } else if ["business", "company", "startup", "market", "budget", "شركة", "مشروع", "تسويق", "سوق", "تكلفة", "ميزانية"].iter().any(|x| value.contains(x)) {
+        ("مستشار أعمال واستراتيجية".into(), "محلل مستقل للمخاطر والافتراضات والجدوى".into())
+    } else if ["research", "compare", "analyze", "analysis", "بحث", "قارن", "حلل", "تحليل", "تقرير"].iter().any(|x| value.contains(x)) {
+        ("باحث ومحلل متخصص في موضوع الطلب".into(), "مراجع نقدي يتحقق من الأدلة والتناقضات".into())
+    } else {
+        ("متخصص يختاره النظام وفق مضمون الرسالة".into(), "مراجع مستقل يبحث عن الأخطاء والاحتمالات البديلة".into())
+    }
+}
+
+fn local_task_is_complex(message: &str) -> bool {
+    message.chars().count() > 500
+        || ["خطوة", "مراحل", "معماري", "اختبارات", "اختبر", "تحليل عميق", "خطة كاملة", "مشروع كامل", "تطبيق كامل", "debug", "architecture", "refactor", "research", "security", "multi-step"].iter().any(|x| message.to_lowercase().contains(x))
+}
+
+fn local_round_converged(text: &str) -> bool {
+    ["لا يوجد تعارض جوهري", "لا يوجد خلاف جوهري", "تم حسم الخلاف", "النقاط متوافقة", "لا حاجة لجولة إضافية", "لا توجد نقطة خلاف جوهرية"].iter().any(|x| text.contains(x))
+}
+
 #[tauri::command]
 async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: String) -> Result<ChatReply, String> {
     if message.trim().is_empty() { return Err("اكتب رسالة أولًا".into()); }
@@ -395,20 +419,26 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
         }
         found.join("\n")
     };
-    let system = format!("أنت مساعد AbanoubAI المحلي. أجب بالعربية بوضوح. لا تدّع تنفيذ أدوات أو اتصال بالإنترنت. استخدم الذكريات التالية عند صلتها بالسؤال: {memories}");
+    let (specialist_role, reviewer_role) = local_task_roles(&message);
+    let system = format!("أنت مساعد AbanoubAI المحلي. أجب بالعربية بوضوح، ولا تكشف الأدوار المؤقتة أو أسماء المحركات. يمكن للنموذج تقمص أي تخصص وفق رسالة المستخدم؛ لا يوجد تخصص أو موظف ثابت لنموذج بعينه. لا تدّع تنفيذ أدوات أو اتصال بالإنترنت. استخدم الذكريات التالية عند صلتها بالسؤال: {memories}");
     let mut messages = vec![serde_json::json!({"role":"system","content":system})];
     messages.extend(history);
+    let user_turns: i64 = conn.query_row("SELECT COUNT(*) FROM messages WHERE conversation_id=?1 AND role='user'", [conversation_id], |r| r.get(0)).map_err(|e| e.to_string())?;
     if qwen3_ready && !qwen_ready && !llama_ready {
+        messages[0]["content"] = serde_json::json!(format!("{}\nدورك المؤقت لهذه الرسالة: {}. أجب مباشرة ولا تكشف الدور.", system, specialist_role));
         let answer = ask_local(QWEN3_PORT, &messages, 420).await?;
         conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'qwen3-0.6b-fallback')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
-        return Ok(ChatReply{text:answer,model:"Qwen3 0.6B (بديل محلي)".into()});
+        return Ok(ChatReply{text:answer,model:"المساعد المحلي".into()});
     }
-    let qwen_messages = messages.clone();
-    let llama_messages = messages.clone();
+    let (qwen_role, llama_role) = if user_turns % 2 == 0 { (&specialist_role, &reviewer_role) } else { (&reviewer_role, &specialist_role) };
+    let mut qwen_messages = messages.clone();
+    let mut llama_messages = messages.clone();
+    qwen_messages[0]["content"] = serde_json::json!(format!("{}\nدورك المؤقت لهذه الرسالة: {}. قدّم تحليلًا مستقلًا، ولا تكشف الدور أو اسم النموذج.", system, qwen_role));
+    llama_messages[0]["content"] = serde_json::json!(format!("{}\nدورك المؤقت لهذه الرسالة: {}. قدّم تحليلًا مستقلًا، ولا تكشف الدور أو اسم النموذج.", system, llama_role));
     let (qwen_result, llama_result) = match (qwen_ready, llama_ready) {
         (true, true) => tokio::join!(ask_local(QWEN_PORT, &qwen_messages, 220), ask_local(LLAMA_PORT, &llama_messages, 220)),
-        (true, false) => (ask_local(QWEN_PORT, &qwen_messages, 420).await, Err("Llama غير متاح مؤقتًا".into())),
-        (false, true) => (Err("Qwen غير متاح مؤقتًا".into()), ask_local(LLAMA_PORT, &llama_messages, 420).await),
+        (true, false) => (ask_local(QWEN_PORT, &qwen_messages, 360).await, Err("المراجع الثاني غير متاح مؤقتًا".into())),
+        (false, true) => (Err("المحلل الأول غير متاح مؤقتًا".into()), ask_local(LLAMA_PORT, &llama_messages, 360).await),
         (false, false) => unreachable!(),
     };
     let qwen_text = qwen_result.unwrap_or_default();
@@ -428,17 +458,48 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
         conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'local-failover')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
         return Ok(ChatReply{text:answer,model:"المحرك المحلي المتاح حاليًا (تحويل تلقائي مؤقت)".into()});
     }
-    let synthesis = vec![
-      serde_json::json!({"role":"system","content":"أنت مرحلة المراجعة والتوليف داخل فريق AbanoubAI المحلي. لديك مسودتان مستقلتان؛ ادمجهما، افحص التناقضات، صحح الأخطاء، ولا تخترع حقائق. لا تذكر أسماء النماذج أو الأدوار للمستخدم. أجب بالعربية مباشرة."}),
-      serde_json::json!({"role":"user","content":format!("سؤال المستخدم: {message}\n\nمسودة Qwen:\n{qwen_text}\n\nمسودة Llama:\n{llama_text}\n\nاكتب إجابة موحدة دقيقة ومختصرة.")})
+    let specialist_port = if user_turns % 2 == 0 { QWEN_PORT } else { LLAMA_PORT };
+    let reviewer_port = if specialist_port == QWEN_PORT { LLAMA_PORT } else { QWEN_PORT };
+    let mut debate_log = vec![
+      format!("التحليل المستقل الأول: {qwen_text}"),
+      format!("التحليل المستقل الثاني: {llama_text}"),
     ];
-    let user_turns: i64 = conn.query_row("SELECT COUNT(*) FROM messages WHERE conversation_id=?1 AND role='user'", [conversation_id], |r| r.get(0)).map_err(|e| e.to_string())?;
-    // Both models draft every answer; alternate the synthesis pass so neither is a permanent primary.
-    let answer = if user_turns % 2 == 0 {
-        ask_local(QWEN_PORT, &synthesis, 420).await
-    } else {
-        ask_local(LLAMA_PORT, &synthesis, 420).await
-    }.unwrap_or_else(|_| format!("المسودتان المتفقتان/المختلفتان من النموذجين:\nQwen:\n{qwen_text}\n\nLlama:\n{llama_text}"));
+    let max_rounds = if local_task_is_complex(&message) { 2 } else { 1 };
+    let mut critic_port = reviewer_port;
+    for round in 0..max_rounds {
+        let prior = debate_log.join("\n\n");
+        let challenge_messages = vec![
+          serde_json::json!({"role":"system","content":"أنت الآن الطرف المعارض في مناظرة داخلية مؤقتة. اختبر صحة الرأي الآخر، وابحث عن خطأ أو افتراض غير مثبت أو نقص مهم. لا تعارض لمجرد المعارضة؛ إذا لم تجد خلافًا جوهريًا فقل ذلك صراحة. لا تكشف أسماء النماذج أو الأدوار."}),
+          serde_json::json!({"role":"user","content":format!("الطلب: {message}\nالجولة: {}\nالمسودات السابقة:\n{prior}\nقدّم أقوى اعتراض محدد أو اذكر أنه لا يوجد تعارض جوهري.",round+1)})
+        ];
+        let challenge = match ask_local(critic_port,&challenge_messages,if max_rounds>1 {180} else {130}).await {
+            Ok(value) => value,
+            Err(error) => { debate_log.push(format!("تعذر إكمال الاعتراض: {error}")); break; }
+        };
+        debate_log.push(format!("اعتراض الجولة {}: {challenge}",round+1));
+        if local_round_converged(&challenge) { break; }
+        let defender_port = if critic_port == QWEN_PORT { LLAMA_PORT } else { QWEN_PORT };
+        let rebuttal_messages = vec![
+          serde_json::json!({"role":"system","content":"أنت الآن الطرف المجيب عن الاعتراض في مناظرة داخلية مؤقتة. افحص الاعتراض بموضوعية، اقبل الصحيح منه، وصحح المسودة عند الحاجة. إذا بقي خلاف جوهري فحدده، ولا تدافع عن خطأ. لا تكشف أسماء النماذج أو الأدوار."}),
+          serde_json::json!({"role":"user","content":format!("الطلب: {message}\nالمسودات والاعتراض السابق:\n{}\nقدّم الرد المصحح، وحدد ما بقي غير محسوم.",debate_log.join("\n\n"))})
+        ];
+        let rebuttal = match ask_local(defender_port,&rebuttal_messages,if max_rounds>1 {180} else {130}).await {
+            Ok(value) => value,
+            Err(error) => { debate_log.push(format!("تعذر إكمال الرد على الاعتراض: {error}")); break; }
+        };
+        debate_log.push(format!("الرد والتصحيح: {rebuttal}"));
+        if local_round_converged(&rebuttal) { break; }
+        critic_port = defender_port;
+    }
+    let synthesis = vec![
+      serde_json::json!({"role":"system","content":"أنت المراجع النهائي. اجمع التحليلين والاعتراضات والردود في إجابة واحدة دقيقة بالعربية. اعتمد ما ثبت، صحح ما ظهر خطؤه، وافصل الحقائق عن الافتراضات. لا تعرض أسماء النماذج أو الأدوار الداخلية أو سجل المناظرة. إذا بقي تعارض فاذكره بوضوح ولا تختلق توافقًا."}),
+      serde_json::json!({"role":"user","content":format!("سؤال المستخدم: {message}\n\nسجل المراجعة الداخلي:\n{}\n\nاكتب الإجابة النهائية فقط.",debate_log.join("\n\n"))})
+    ];
+    // Alternate the final synthesis engine; neither local model owns a permanent job.
+    let synthesis_port = if user_turns % 2 == 0 { LLAMA_PORT } else { QWEN_PORT };
+    let answer = ask_local(synthesis_port, &synthesis, 340).await
+        .or_else(|_| ask_local(if synthesis_port == QWEN_PORT {LLAMA_PORT} else {QWEN_PORT}, &synthesis, 340).now_or_never().unwrap_or(Err("لا يوجد محرك محلي متاح للتوليف".into())))
+        .unwrap_or_else(|_| format!("تعذر التوليف النهائي الآلي. النتيجة تحتاج مراجعة: {}", debate_log.join("\n\n")));
     conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'qwen-0.5b+llama-1b')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
 
     // Extract only durable, non-sensitive facts explicitly stated by the user.
@@ -447,7 +508,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
         serde_json::json!({"role":"system","content":"استخرج من رسالة المستخدم وحدها حقائق دائمة صرّح بها مباشرة وتفيد في تخصيص المساعدة لاحقًا، مثل تفضيلات التعلم أو أهداف ومعلومات المشروع الجاري. أخرج JSON array من strings فقط. لا تستنتج. لا تحفظ كلمات مرور أو مفاتيح أو بيانات اتصال أو معلومات صحية أو حساسة أو تفاصيل مؤقتة. إذا لا توجد حقيقة مناسبة أخرج []."}),
         serde_json::json!({"role":"user","content":message})
     ];
-    if let Ok(raw) = ask_local(LLAMA_PORT, &memory_request, 180).await {
+    if let Ok(raw) = ask_local(if llama_ready { LLAMA_PORT } else { QWEN_PORT }, &memory_request, 180).await {
         let cleaned = raw.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
         if let Ok(items) = serde_json::from_str::<Vec<String>>(cleaned) {
             for item in items.into_iter().take(3) {
@@ -463,7 +524,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
             }
         }
     }
-    Ok(ChatReply{text:answer,model:"Qwen + Llama (collaborative)".into()})
+    Ok(ChatReply{text:answer,model:"المساعد المحلي".into()})
 }
 
 #[tauri::command]
