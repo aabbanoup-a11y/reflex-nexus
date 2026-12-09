@@ -144,14 +144,20 @@ export async function runUnifiedChat(message: string, attachments: ChatAttachmen
     audio: attachments.some((part) => part.mime.startsWith("audio/")),
     video: attachments.some((part) => part.mime.startsWith("video/")),
   });
+  // Do not invent a multi-model review when only one configured model (or the
+  // single Supabase gateway fallback) is available for this task.
+  const independentModelCapacity = Math.max(1, (await configuredModels(routing)).length);
   const result = await orchestrate(message, roster, {
     progress,
     plan: async (request, team) => {
-      const compactRoster = team.map((expert, index) => `${index}|${expert.department.slice(0, 14)}|${expert.job_title.slice(0, 22)}`).join("\n");
+      const compactRoster = team.map((expert, index) => `${index}|${expert.department.slice(0, 14)}|${expert.job_title.slice(0, 22)}`).join("\\n");
+      const participantLimit = Math.max(1, Math.min(3, independentModelCapacity, team.length));
       const rounds = routing === "complex" || routing === "code" || routing === "complex-code" ? 2 : 1;
+      const reviewEnabled = participantLimit > 1;
+      const plannerInstruction = `أنت منسق مؤقت. اختر من 1 إلى ${participantLimit} تخصصات من القائمة بحسب رسالة المستخدم. لا تتجاوز ${participantLimit}. هذه ملفات أدوار وليست تعيينات دائمة؛ لا تربط أي تخصص بنموذج بعينه. اختر review=${reviewEnabled}. أخرج JSON فقط بالشكل: {"experts":[0],"review":${reviewEnabled},"rounds":1}. لا تختر فهرسًا غير موجود.`;
       const output = await modelText(
-        'أنت منسق مؤقت. اختر 2 أو 3 تخصصات من القائمة بحسب رسالة المستخدم. هذه ملفات أدوار وليست تعيينات دائمة؛ لا تربط أي تخصص بنموذج بعينه. اختر review=true. أخرج JSON فقط: {"experts":[0,1],"review":true,"rounds":1}. لا تختر فهرسًا غير موجود.',
-        `الطلب: ${request.slice(0, 2500)}\nقائمة ملفات الأدوار (فهرس|قسم|وصف):\n${compactRoster}\nعدد جولات المناظرة: ${rounds}\nالمرفقات: ${attachments.map((a) => a.name).join("، ")}`,
+        plannerInstruction,
+        `الطلب: ${request.slice(0, 2500)}\\nقائمة ملفات الأدوار (فهرس|قسم|وصف):\\n${compactRoster}\\nعدد جولات المناظرة: ${rounds}\\nالمرفقات: ${attachments.map((a) => a.name).join("، ")}`,
         parts, context, routing, 0,
       );
       let plan: { experts?: unknown[] } = {};
@@ -163,12 +169,16 @@ export async function runUnifiedChat(message: string, attachments: ChatAttachmen
       const experts = (plan.experts ?? [])
         .map((value) => typeof value === "number" && Number.isInteger(value) ? team[value]?.id : undefined)
         .filter((id): id is string => Boolean(id));
-      const uniqueExperts = [...new Set(experts)].slice(0, 3);
-      // Keep two independent perspectives available even when the planner response is malformed.
-      const safeSelection = uniqueExperts.length >= 2
+      const uniqueExperts = [...new Set(experts)].slice(0, participantLimit);
+      // If planner JSON is malformed, use only the participant capacity actually available.
+      const safeSelection = uniqueExperts.length
         ? uniqueExperts
-        : team.slice(0, 2).map((expert) => expert.id);
-      return { experts: safeSelection, review: true, rounds };
+        : team.slice(0, participantLimit).map((expert) => expert.id);
+      return {
+        experts: safeSelection,
+        review: reviewEnabled && safeSelection.length > 1,
+        rounds: safeSelection.length > 1 ? rounds : 1,
+      };
     },
     ask: (expert, _request, slot) => modelText(
       `${noTools}\nأنت الآن تتقمص مؤقتًا هذا التخصص بحسب الطلب الحالي: ${expert.department} / ${expert.job_title}. لا تكشف هذا التعيين للمستخدم. حلل المطلوب من زاوية اختصاصك، وقدّم إجابة مستقلة مع أدلة وافتراضات واضحة.`,

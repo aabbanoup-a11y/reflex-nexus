@@ -12,6 +12,19 @@ describe("unified orchestrator", () => {
   it("rejects a fabricated employee", async () => { await expect(orchestrate("task", roster, dependencies({ plan: async () => ({ experts: ["fictional", "employee-1"] }) }))).rejects.toThrow("غير موجود"); });
   it("rejects plans that invoke four experts", async () => { await expect(orchestrate("task", roster, dependencies({ plan: async () => ({ experts: roster.slice(0, 4).map((e) => e.id) }) }))).rejects.toThrow(); });
   it("removes exact duplicates", () => { expect(deduplicateResponses([" ANSWER ", "answer", "different"])).toEqual([" ANSWER ", "different"]); });
+  it("does not claim a review when only one employee/model can participate", async () => {
+    let reviewCalls = 0;
+    const result = await orchestrate("task", [roster[0]!], dependencies({
+      plan: async () => ({ experts: ["employee-0"], review: true, rounds: 2 }),
+      ask: async () => "single analysis",
+      review: async () => { reviewCalls++; return "should not run"; },
+      synthesize: async (_request, replies, errors) => [...replies, ...errors].join("\n"),
+    }));
+    expect(result.experts).toEqual(["employee-0"]);
+    expect(result.reviewed).toBe(false);
+    expect(reviewCalls).toBe(0);
+    expect(result.text).toContain("single analysis");
+  });
   it("reviews only when needed and there are multiple different responses", async () => { const result = await orchestrate("task", roster, dependencies()); expect(result.reviewed).toBe(true); expect(result.text).toContain("review"); });
   it("preserves an expert failure without inventing success", async () => { const result = await orchestrate("task", roster, dependencies({ ask: async () => { throw new Error("provider"); } })); expect(result.errors.length).toBe(2); expect(result.reviewed).toBe(false); expect(result.text).toContain("تعذر إكمال أحد التحليلات المتخصصة"); });
   it("reports inaccessible roster rather than inventing 162 workers", async () => { const result = await orchestrate("task", [], dependencies({ synthesize: async () => "manager only" })); expect(result.experts).toEqual([]); expect(result.errors[0]).toContain("غير متاحة"); });
