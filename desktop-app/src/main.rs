@@ -205,7 +205,11 @@ async fn ensure_server(app: &AppHandle, state: &RuntimeState, id: &str) -> Resul
     if !path.metadata().map(|m| m.len() == model.bytes).unwrap_or(false) {
         return Err(format!("نزّل نموذج {} أولًا من مدير النماذج", model.name));
     }
-    let running = state.children.lock().map_err(|e| e.to_string())?.contains_key(id);
+    let mut children = state.children.lock().map_err(|e| e.to_string())?;
+    let exited = children.get_mut(id).map(|child| child.try_wait().map(|status| status.is_some()).unwrap_or(true)).unwrap_or(false);
+    if exited { children.remove(id); }
+    let running = children.contains_key(id);
+    drop(children);
     if !running {
         let exe = server_path(app)?;
         let child = Command::new(exe)
@@ -327,6 +331,11 @@ fn main() {
     tauri::Builder::default()
         .manage(RuntimeState::default())
         .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,save_memory,save_feedback,get_local_status,stop_local_model,check_updates])
-        .run(tauri::generate_context!())
-        .expect("error while running AbanoubAI Desktop");
+        .build(tauri::generate_context!())
+        .expect("error while building AbanoubAI Desktop")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                stop_child(&app_handle.state::<RuntimeState>());
+            }
+        });
 }
