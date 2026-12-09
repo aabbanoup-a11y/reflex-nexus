@@ -137,9 +137,9 @@ export function UnifiedChat() {
         for (const frame of frames) {
           const line = frame.split("\n").find((item) => item.startsWith("data: ")); if (!line) continue;
           const event = streamEvent.parse(JSON.parse(line.slice(6)));
-          if (event.type === "progress") setBusy(event.stage ?? "التنسيق");
+          if (event.type === "progress") setBusy("جاري التحليل والمراجعة...");
           else if (event.type === "error") { terminal = true; throw new Error(event.text ?? "تعذر الرد"); }
-          else { terminal = true; setNotice([event.expertCount ? `شارك ${event.expertCount} من الخبراء` : "رد المنسق", ...(event.errors ?? [])].join(" — ")); }
+          else { terminal = true; setNotice(event.errors?.length ? "اكتملت الإجابة مع ملاحظة: لم تكتمل بعض خطوات المراجعة." : ""); }
         }
       }
       if (!terminal) throw new Error("انقطع الاتصال قبل وصول النتيجة؛ لا يعاد تنفيذ الطلب تلقائيًا.");
@@ -197,7 +197,7 @@ export function UnifiedChat() {
     <section aria-label="المحادثة" className="flex-1 space-y-6 py-8">
       {!entries.length && <div className="mx-auto py-16 text-center"><h2 className="text-2xl font-semibold text-foreground">أهلًا بك</h2><p className="mt-3 text-sm text-muted-foreground">ما الذي تريد إنجازه اليوم؟</p></div>}
       {history.isError && <p role="alert" className="text-sm text-destructive">تعذر تحميل رسائل حسابك؛ لم تُستخدم محادثة حساب آخر.</p>}
-      {entries.map((entry) => <article key={entry.id} className={entry.who === "me" ? "mr-auto max-w-[85%] rounded-lg border border-border bg-card p-4" : "max-w-full border-r-2 border-primary pr-4"}><p className="mb-2 text-xs font-semibold text-primary">{entry.who === "me" ? "أنت" : "AbanoubAI"}</p><p className={`whitespace-pre-wrap break-words text-sm leading-7 ${entry.is_error ? "text-destructive" : "text-foreground"}`}>{entry.content}</p></article>)}
+      {entries.map((entry) => <article key={entry.id} aria-label={entry.is_error ? "رسالة خطأ" : "رسالة"} className={entry.who === "me" ? "mr-auto max-w-[85%] rounded-lg border border-border bg-card p-4" : "max-w-full border-r-2 border-primary pr-4"}><p className={`whitespace-pre-wrap break-words text-sm leading-7 ${entry.is_error ? "text-destructive" : "text-foreground"}`}>{entry.content}</p></article>)}
       {busy && <div role="status" className="flex items-center gap-2 text-sm text-primary"><Loader2 className="size-4 animate-spin" />{busy}</div>}
       <div ref={bottom} />
     </section>
