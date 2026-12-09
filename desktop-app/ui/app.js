@@ -1,10 +1,23 @@
 const invoke=window.__TAURI__.core.invoke;const listen=window.__TAURI__.event.listen;
 const $=id=>document.getElementById(id);let busy=false;let recorder=null;let mediaStream=null;let audioChunks=[];let lastAnswer="";let recordingTimer=null;
 const fmt=n=>(n/1e9).toFixed(2)+" GB";
+const activity=[];
+function logActivity(title,status,detail=""){
+ activity.unshift({title,status,detail,at:new Date().toLocaleString()});
+ const host=$("activity-list"); if(!host)return;
+ host.innerHTML="";
+ for(const item of activity.slice(0,100)){
+  const card=document.createElement("article");card.className="memory-item";
+  const heading=document.createElement("b");heading.textContent=item.title+" · "+item.status;
+  const meta=document.createElement("small");meta.textContent=item.at;
+  const body=document.createElement("p");body.textContent=item.detail;
+  card.append(heading,meta,body);host.append(card);
+ }
+}
 function addBubble(role,text,model){const el=document.createElement("div");el.className="bubble "+role;const tag=document.createElement("small");tag.textContent=role==="user"?"أنت":("النموذجان المحليان · "+(model||"Qwen + Llama"));const body=document.createElement("div");body.textContent=text;el.append(tag,body);$("chat").append(el);$("chat").scrollTop=$("chat").scrollHeight;return el;}
 async function loadModels(){const models=await invoke("list_models");$("model-list").innerHTML="";for(const m of models){const card=document.createElement("div");card.className="model-card";const info=document.createElement("div");const title=document.createElement("h3");title.textContent=m.name;const desc=document.createElement("p");desc.textContent=fmt(m.bytes)+" · "+m.license+" · "+(m.downloaded?"مثبت على الجهاز":"لم يتم تنزيله");const progress=document.createElement("div");progress.className="progress";const bar=document.createElement("span");progress.append(bar);info.append(title,desc,progress);const btn=document.createElement("button");btn.textContent=m.downloaded?(m.active?"قيد التشغيل":"مثبت"): "تنزيل النموذج";btn.disabled=m.downloaded;btn.onclick=async()=>{btn.disabled=true;btn.textContent="جارٍ التنزيل...";try{await invoke("download_model",{id:m.id});btn.textContent="تم التنزيل";await loadModels();}catch(e){alert(String(e));btn.disabled=false;btn.textContent="إعادة المحاولة";}};card.append(info,btn);$("model-list").append(card);}}
 listen("model-download-progress",e=>{const m=e.payload;const cards=[...document.querySelectorAll(".model-card")];const models=[...document.querySelectorAll(".model-card h3")];const prefix=m.id==="qwen-0.5b"?"Qwen2.5":m.id==="llama-1b"?"Llama":"Qwen3";const index=models.findIndex(x=>x.textContent.startsWith(prefix));if(cards[index])cards[index].querySelector(".progress span").style.width=m.percent+"%";});
-async function send(){if(busy)return;let text=$("prompt").value.trim();const files=$("attachments").files;if(!text&&!files.length)return;if(files.length){for(const f of files){if(!/\\.(txt|md|csv|json|log|pdf|docx|wav|mp3|m4a|aac|ogg|flac|mp4|mov|mkv|webm|png|jpg|jpeg|bmp|tif|tiff)$/i.test(f.name)){alert("الأنواع المدعومة حاليًا: TXT وMD وCSV وJSON وLOG وPDF وDOCX وWAV وMP4 وMOV وMKV وWEBM. الفيديو يُحلل صوتيًا فقط؛ الصور تُحلل باستخراج النصوص OCR عربي/إنجليزي، وليس فهم المشهد بصريًا.");return;}const bytes=new Uint8Array(await f.arrayBuffer());let binary="";for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));const extracted=await invoke("extract_attachment",{filename:f.name,encoded:btoa(binary)});text+="\\n\\n"+extracted;}}$("attachments").value="";$("prompt").value="";addBubble("user",text);busy=true;$("send").disabled=true;const pending=addBubble("assistant","النموذجان Qwen وLlama يحللان الرسالة بالتوازي...");try{const r=await invoke("chat_local",{message:text});pending.lastChild.textContent=r.text;pending.querySelector("small").textContent="AbanoubAI · "+r.model;lastAnswer=r.text;$("speak-answer").disabled=false;if($("voice-auto").checked)speakAnswer();}catch(e){pending.lastChild.textContent="تعذر الحصول على رد من النموذجين: "+String(e);}finally{busy=false;$("send").disabled=false;}}
+async function send(){if(busy)return;let text=$("prompt").value.trim();const files=$("attachments").files;if(!text&&!files.length)return;if(files.length){for(const f of files){if(!/\\.(txt|md|csv|json|log|pdf|docx|wav|mp3|m4a|aac|ogg|flac|mp4|mov|mkv|webm|png|jpg|jpeg|bmp|tif|tiff)$/i.test(f.name)){alert("الأنواع المدعومة حاليًا: TXT وMD وCSV وJSON وLOG وPDF وDOCX وWAV وMP4 وMOV وMKV وWEBM. الفيديو يُحلل صوتيًا فقط؛ الصور تُحلل باستخراج النصوص OCR عربي/إنجليزي، وليس فهم المشهد بصريًا.");return;}const bytes=new Uint8Array(await f.arrayBuffer());let binary="";for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));const extracted=await invoke("extract_attachment",{filename:f.name,encoded:btoa(binary)});text+="\\n\\n"+extracted;}}$("attachments").value="";$("prompt").value="";addBubble("user",text);busy=true;$("send").disabled=true;const pending=addBubble("assistant","النموذجان Qwen وLlama يحللان الرسالة بالتوازي...");try{const r=await invoke("chat_local",{message:text});pending.lastChild.textContent=r.text;pending.querySelector("small").textContent="AbanoubAI · "+r.model;lastAnswer=r.text;logActivity("المحادثة المحلية","نجحت",r.model);$("speak-answer").disabled=false;if($("voice-auto").checked)speakAnswer();}catch(e){pending.lastChild.textContent="تعذر الحصول على رد من النموذجين: "+String(e);logActivity("المحادثة المحلية","فشلت",String(e));}finally{busy=false;$("send").disabled=false;}}
 let activeSpeech=null;
 async function speakAnswer(){
  if(!lastAnswer)return;
@@ -38,7 +51,19 @@ $("choose-model").onclick=()=>{$("models-panel").hidden=false;loadModels();};$("
 invoke("get_local_status").then(s=>{$("runtime-status").textContent="قاعدة SQLite جاهزة · ذكريات: "+s.memories+" · نماذج مثبتة: "+s.installed_models+"/"+(s.available_models||3)+" · محركات نشطة: "+(s.active_models||[]).length;if(s.whisper_model_installed){$("download-voice-model").textContent="نموذج الاستماع مثبت محليًا";$("download-voice-model").disabled=true;}}).catch(e=>$("runtime-status").textContent=String(e));
 
 
-function closePanels(){["models-panel","tasks-panel","memory-panel"].forEach(id=>$(id).hidden=true);}
+function closePanels(){["models-panel","tasks-panel","memory-panel","activity-panel"].forEach(id=>$(id).hidden=true);}
+
+$("export-memories").onclick=async()=>{
+ const b=$("export-memories");b.disabled=true;
+ try{const payload=await invoke("export_memories");const blob=new Blob([payload],{type:"application/json;charset=utf-8"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="abanoubai-memory-backup.json";a.click();URL.revokeObjectURL(url);logActivity("تصدير الذاكرة","نجح","تم إنشاء ملف JSON محلي.");}
+ catch(e){logActivity("تصدير الذاكرة","فشل",String(e));alert(String(e));}finally{b.disabled=false;}
+};
+$("import-memories").onchange=async e=>{
+ const file=e.target.files&&e.target.files[0];if(!file)return;
+ try{if(file.size>5000000)throw new Error("حجم الملف أكبر من 5MB");const raw=await file.text();const count=await invoke("import_memories",{backupJson:raw,replaceExisting:$("replace-memories").checked});logActivity("استعادة الذاكرة","نجحت","تم استيراد "+count+" ذاكرة.");await loadMemories();}
+ catch(err){logActivity("استعادة الذاكرة","فشلت",String(err));alert(String(err));}
+ finally{e.target.value="";}
+};
 async function loadMemories(){
  const host=$("memory-list");host.textContent="جارٍ تحميل الذكريات...";
  try{
@@ -75,6 +100,8 @@ async function loadTasks(){
 }
 $("tasks-nav").onclick=()=>{closePanels();$("tasks-panel").hidden=false;loadTasks();};
 $("memory-nav").onclick=()=>{closePanels();$("memory-panel").hidden=false;loadMemories();};
+$("activity-nav").onclick=()=>{closePanels();$("activity-panel").hidden=false;logActivity("مركز النشاط","جاهز","يعرض سجل هذه الجلسة.");};
+$("close-activity").onclick=()=>$("activity-panel").hidden=true;
 $("models-nav").onclick=()=>{closePanels();$("models-panel").hidden=false;loadModels();};
 $("choose-model").onclick=()=>{closePanels();$("models-panel").hidden=false;loadModels();};
 $("close-panel").onclick=()=>$("models-panel").hidden=true;
@@ -85,7 +112,7 @@ $("task-create").onclick=async()=>{
  if(!title||!date){$("runtime-status").textContent="أدخل عنوان التذكير وموعده.";return;}
  const ts=Date.parse(date);if(!Number.isFinite(ts)||ts<=Date.now()){ $("runtime-status").textContent="اختر موعدًا مستقبليًا.";return;}
  const b=$("task-create");b.disabled=true;
- try{await invoke("create_scheduled_task",{task:taskInput(title,Math.floor(ts/1000),repeat,true)});$("task-title").value="";$("task-due").value="";await loadTasks();$("runtime-status").textContent="تم حفظ التذكير محليًا.";}
+ try{await invoke("create_scheduled_task",{task:taskInput(title,Math.floor(ts/1000),repeat,true)});logActivity("إنشاء تذكير","نجح",title);$("task-title").value="";$("task-due").value="";await loadTasks();$("runtime-status").textContent="تم حفظ التذكير محليًا.";}
  catch(e){$("runtime-status").textContent=String(e);}finally{b.disabled=false;}
 };
 const shownTaskNotifications=new Set();
@@ -102,3 +129,4 @@ async function loadPendingTaskNotifications(){
 }
 listen("scheduled-task-due",e=>showTaskNotification(e.payload));
 loadPendingTaskNotifications();
+logActivity("التطبيق المحلي","بدأ التشغيل","تم تحميل واجهة التطبيق وقاعدة البيانات المحلية.");
