@@ -271,7 +271,13 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
       serde_json::json!({"role":"system","content":"أنت منسق النموذجين المحليين. ادمج أفضل ما في الردين، صحح التعارضات، ولا تخترع حقائق. أجب للمستخدم بالعربية مباشرة."}),
       serde_json::json!({"role":"user","content":format!("سؤال المستخدم: {message}\n\nمسودة Qwen:\n{qwen_text}\n\nمسودة Llama:\n{llama_text}\n\nاكتب إجابة موحدة دقيقة ومختصرة.")})
     ];
-    let answer = ask_local(QWEN_PORT, &synthesis, 420).await.unwrap_or_else(|_| format!("Qwen:\n{qwen_text}\n\nLlama:\n{llama_text}"));
+    let user_turns: i64 = conn.query_row("SELECT COUNT(*) FROM messages WHERE conversation_id=?1 AND role='user'", [conversation_id], |r| r.get(0)).map_err(|e| e.to_string())?;
+    // Both models draft every answer; alternate the synthesis pass so neither is a permanent primary.
+    let answer = if user_turns % 2 == 0 {
+        ask_local(QWEN_PORT, &synthesis, 420).await
+    } else {
+        ask_local(LLAMA_PORT, &synthesis, 420).await
+    }.unwrap_or_else(|_| format!("المسودتان المتفقتان/المختلفتان من النموذجين:\nQwen:\n{qwen_text}\n\nLlama:\n{llama_text}"));
     conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'qwen-0.5b+llama-1b')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
 
     // Extract only durable, non-sensitive facts explicitly stated by the user.
