@@ -57,6 +57,37 @@ jobs:
           if (-not $exe) { throw "llama-server.exe was not produced" }
           Copy-Item $exe.FullName desktop-app/binaries/llama-server.exe -Force
           Get-Item desktop-app/binaries/llama-server.exe | Format-List Name,Length
+      - name: Download and smoke-test both local models on CPU
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build/models | Out-Null
+          $models = @(
+            @{ id="qwen-0.5b"; url="https://huggingface.co/second-state/Qwen2.5-0.5B-Instruct-GGUF/resolve/fe598d5622c0990fbe85cfab3d02550fb3e6682d/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf?download=true"; file="build/models/qwen.gguf"; size=397807936 },
+            @{ id="llama-1b"; url="https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/067b946cf014b7c697f3654f621d577a3e3afd1c/Llama-3.2-1B-Instruct-Q4_K_M.gguf?download=true"; file="build/models/llama.gguf"; size=807694464 }
+          )
+          foreach ($model in $models) {
+            Write-Host "Downloading $($model.id)"
+            Invoke-WebRequest -Uri $model.url -OutFile $model.file
+            if ((Get-Item $model.file).Length -ne $model.size) { throw "Unexpected model file size: $($model.id)" }
+            $server = Start-Process -FilePath "desktop-app/binaries/llama-server.exe" -ArgumentList @("--model",$model.file,"--host","127.0.0.1","--port","39281","--ctx-size","512","--threads","2","--n-gpu-layers","0","--no-webui") -PassThru -WindowStyle Hidden
+            try {
+              $ready = $false
+              for ($i=0; $i -lt 120; $i++) {
+                Start-Sleep -Seconds 1
+                try { $health = Invoke-RestMethod -Uri "http://127.0.0.1:39281/health" -TimeoutSec 3; $ready = $true; break } catch {}
+                if ($server.HasExited) { throw "llama-server exited while loading $($model.id)" }
+              }
+              if (-not $ready) { throw "Model server did not become ready: $($model.id)" }
+              $payload = @{ model="local-model"; messages=@(@{role="system";content="Reply briefly in Arabic."},@{role="user";content="اكتب كلمة جاهز فقط."}); temperature=0; max_tokens=24 } | ConvertTo-Json -Depth 6
+              $answer = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:39281/v1/chat/completions" -ContentType "application/json" -Body $payload -TimeoutSec 180
+              $text = $answer.choices[0].message.content
+              if ([string]::IsNullOrWhiteSpace($text)) { throw "Empty generation from $($model.id)" }
+              Write-Host "PASS $($model.id): $text"
+            } finally {
+              if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
+              Start-Sleep -Seconds 2
+            }
+          }
       - name: Build frontend
         working-directory: desktop-app
         run: npm run build --prefix ui
