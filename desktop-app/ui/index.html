@@ -17,7 +17,7 @@
     <div class="composer"><textarea id="prompt" rows="2" placeholder="اكتب رسالتك هنا..."></textarea><button class="send" id="send">إرسال</button></div>
     <section class="panel" id="models-panel" hidden>
       <div class="panel-head"><div><h2>النماذج المحلية</h2><p>نزّل النموذجين مرة واحدة، ثم استخدمهما دون إنترنت.</p></div><button class="close" id="close-panel">×</button></div>
-      <div id="model-list"></div><p class="hint">على جهازك نوصي بتشغيل نموذج واحد في كل مرة لتوفير الذاكرة. يلزم الإنترنت للتنزيل والتحديث فقط.</p>
+      <div id="model-list"></div><div class="memory-box"><h3>ذاكرة الجهاز المحلية</h3><p>أضف معلومة تريد أن يستفيد منها النموذجان في المحادثات القادمة.</p><textarea id="memory-input" rows="2" placeholder="اكتب معلومة لحفظها على هذا الجهاز..."></textarea><button id="save-memory">حفظ في الذاكرة</button></div><p class="hint">على جهازك نوصي بتشغيل نموذج واحد في كل مرة لتوفير الذاكرة. يلزم الإنترنت للتنزيل والتحديث فقط.</p>
     </section>
     <footer><span id="runtime-status">قاعدة البيانات المحلية جاهزة عند أول تشغيل.</span><span>أسود × ذهبي · Offline-first</span></footer>
   </main>
