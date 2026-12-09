@@ -101,7 +101,9 @@ jobs:
           Invoke-WebRequest -Uri "$base/ar_JO-kareem-medium.onnx.json" -OutFile "$voices/ar_JO-kareem-medium.onnx.json"
           $piper = Get-ChildItem $target -Filter piper.exe -Recurse | Select-Object -First 1
           if (-not $piper) { throw 'Bundled Piper executable missing after staging' }
-          'هذا اختبار صوت عربي محلي من أبنوب ايه آي.' | & $piper.FullName --model "$voices/ar_JO-kareem-medium.onnx" --config "$voices/ar_JO-kareem-medium.onnx.json" --output_file build/arabic-tts-smoke.wav
+          Push-Location $piper.DirectoryName
+          'هذا اختبار صوت عربي محلي من أبنوب ايه آي.' | & $piper.FullName --model "$((Resolve-Path $voices/ar_JO-kareem-medium.onnx).Path)" --config "$((Resolve-Path $voices/ar_JO-kareem-medium.onnx.json).Path)" --output_file "$((Join-Path (Get-Location).Path '../../../../../build/arabic-tts-smoke.wav'))"
+          Pop-Location
           if (-not (Test-Path 'build/arabic-tts-smoke.wav') -or (Get-Item 'build/arabic-tts-smoke.wav').Length -lt 10000) { throw 'Arabic Piper synthesis smoke test failed' }
           Write-Host 'PASS Arabic offline speech synthesis'
       - name: Bundle local Tesseract OCR with Arabic and English data
