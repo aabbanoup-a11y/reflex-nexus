@@ -26,6 +26,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Read-only Cloudflare agent status tests
+        run: npm run test:agent-status
       - name: Set up Bun for project tests
         uses: oven-sh/setup-bun@v2
         with:
