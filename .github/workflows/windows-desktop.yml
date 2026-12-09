@@ -71,6 +71,16 @@ jobs:
           if (-not $exe) { throw "whisper-cli.exe was not produced" }
           Copy-Item $exe.FullName desktop-app/binaries/whisper-cli.exe -Force
           Get-Item desktop-app/binaries/whisper-cli.exe | Format-List Name,Length
+      - name: Bundle FFmpeg for offline video-audio extraction
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile build/ffmpeg.zip
+          Expand-Archive -Path build/ffmpeg.zip -DestinationPath build/ffmpeg -Force
+          $exe = Get-ChildItem build/ffmpeg -Filter ffmpeg.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { throw 'ffmpeg.exe was not found in downloaded archive' }
+          New-Item -ItemType Directory -Force desktop-app/binaries | Out-Null
+          Copy-Item $exe.FullName desktop-app/binaries/ffmpeg.exe -Force
+          Get-Item desktop-app/binaries/ffmpeg.exe | Format-List Name,Length
       - name: Download and smoke-test both local models concurrently on CPU
         shell: pwsh
         run: |
