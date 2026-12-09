@@ -31,7 +31,7 @@ export async function runUnifiedChat(message: string, context: RequestAuth, prog
     if (!attachment.path.startsWith(`u/${context.userId}/`) || attachment.path.includes("..")) {
       throw new Error("مسار المرفق لا يخص حسابك.");
     }
-    const { data: blob, error } = await context.supabase.storage.from("chat-uploads").download(attachment.path);
+    const { data: blob, error } = await context.supabase.storage.from("artifacts").download(attachment.path);
     if (error || !blob) throw new Error(`تعذر قراءة المرفق ${attachment.name}.`);
     totalAttachmentBytes += blob.size;
     if (totalAttachmentBytes > MAX_ATTACHMENT_BYTES) throw new Error("إجمالي المرفقات يتجاوز 12 ميجابايت للرسالة الواحدة.");
