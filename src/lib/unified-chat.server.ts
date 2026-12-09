@@ -7,7 +7,7 @@ import { loadConsentedMemoryContext } from "./memory.functions";
 type Progress = (stage: string) => void;
 type ChatAttachment = { path: string; mime: string; name: string };
 type ImageAttachment = { name: string; mime: string; dataUrl: string };
-const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES = 12 * 1024 * 1024;
 const IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 const TEXT_MIMES = new Set(["text/plain", "text/markdown", "text/csv", "application/json"]);
 
@@ -34,7 +34,7 @@ export async function runUnifiedChat(message: string, context: RequestAuth, prog
     const { data: blob, error } = await context.supabase.storage.from("chat-uploads").download(attachment.path);
     if (error || !blob) throw new Error(`تعذر قراءة المرفق ${attachment.name}.`);
     totalAttachmentBytes += blob.size;
-    if (totalAttachmentBytes > MAX_ATTACHMENT_BYTES) throw new Error("إجمالي المرفقات يتجاوز 20 ميجابايت للرسالة الواحدة.");
+    if (totalAttachmentBytes > MAX_ATTACHMENT_BYTES) throw new Error("إجمالي المرفقات يتجاوز 12 ميجابايت للرسالة الواحدة.");
 
     if (IMAGE_MIMES.has(attachment.mime)) {
       imageAttachments.push({
