@@ -417,7 +417,7 @@ async fn check_updates() -> Result<serde_json::Value, String> {
 fn main() {
     tauri::Builder::default()
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,save_memory,save_feedback,get_local_status,stop_local_model,check_updates])
+        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,download_voice_model,transcribe_audio,save_memory,save_feedback,get_local_status,stop_local_model,check_updates])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
