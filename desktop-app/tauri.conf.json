@@ -27,7 +27,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
-    "resources": ["binaries/llama-server.exe", "binaries/whisper-cli.exe"],
+    "resources": ["binaries/llama-server.exe", "binaries/whisper-cli.exe", "binaries/ffmpeg.exe"],
     "windows": {
       "nsis": {
         "displayLanguageSelector": false,
