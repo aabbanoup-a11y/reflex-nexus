@@ -186,8 +186,8 @@ function AssistantPage() {
         }
       }
       if (publish) {
-        push(thread, { role: "assistant", content: "حفظت المهمة محليًا وهكمّلها أول ما يتاح نموذج تشغيل.", author: `${a.emoji} ${a.name}` });
-        notifyDone(`${a.name} حفظ المهمة`, "المهمة محفوظة للاستكمال", false);
+        push(thread, { role: "assistant", content: `تعذر تشغيل أي نموذج، لذلك لم يتم تنفيذ طلبك. حاول مرة أخرى لاحقًا.\\nتفاصيل الخطأ: ${msg.slice(0, 240)}`, author: "حالة التنفيذ — فشل" });
+        toast.error("لم يصل رد من نموذج الذكاء الاصطناعي؛ لم تُنفذ المهمة.");
       }
       void logRun({ agent_kind: thread === "team" ? "team" : "assistant", agent_key: a.key, agent_name: a.name, model: m, prompt, reply: msg, status: "error" });
       scroll();
