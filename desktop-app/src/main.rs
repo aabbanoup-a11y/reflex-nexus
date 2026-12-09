@@ -435,8 +435,8 @@ async fn synthesize_speech(app: AppHandle, text: String) -> Result<String,String
     let text=value.to_string();
     let wav=output.clone();
     let runtime_dir=exe.parent().map(Path::to_path_buf).ok_or_else(||"مسار محرك النطق غير صالح".to_string())?;
-    if !runtime_dir.join("espeak-ng-data").exists() || !runtime_dir.join("libtashkeel_model.ort").exists() {
-        return Err("ملفات النطق العربي المساعدة غير مكتملة داخل الحزمة".into());
+    if !runtime_dir.join("espeak-ng-data").exists() {
+        return Err("بيانات eSpeak المطلوبة لتكوين النطق العربي غير موجودة داخل الحزمة".into());
     }
     let bytes=tokio::task::spawn_blocking(move || {
         let mut child=Command::new(exe).current_dir(runtime_dir).arg("--model").arg(model).arg("--config").arg(config).arg("--output_file").arg(&wav)
