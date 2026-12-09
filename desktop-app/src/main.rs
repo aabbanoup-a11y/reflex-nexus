@@ -73,6 +73,15 @@ struct ChatReply {
     model: String,
 }
 
+#[derive(Serialize)]
+struct MemoryItem { id: i64, content: String, source: String, created_at: String }
+
+#[derive(Serialize)]
+struct ScheduledTask { id: i64, title: String, due_at: i64, repeat_seconds: i64, enabled: bool, last_fired: Option<i64> }
+
+#[derive(Deserialize)]
+struct ScheduledTaskInput { title: String, due_at: i64, repeat_seconds: Option<i64>, enabled: Option<bool> }
+
 #[derive(Deserialize)]
 struct FeedbackInput {
     conversation_id: String,
@@ -106,6 +115,11 @@ fn db(app: &AppHandle) -> Result<Connection, String> {
          CREATE TABLE IF NOT EXISTS memories(
            id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'user',
            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+         );
+         CREATE TABLE IF NOT EXISTS scheduled_tasks(
+           id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, due_at INTEGER NOT NULL,
+           repeat_seconds INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1,
+           last_fired INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
          );
          CREATE TABLE IF NOT EXISTS feedback(
            id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT NOT NULL, message_id TEXT NOT NULL,
@@ -385,11 +399,78 @@ async fn transcribe_audio(app: AppHandle, wav_base64: String) -> Result<String, 
 }
 
 #[tauri::command]
-fn save_memory(app: AppHandle, content: String) -> Result<(), String> {
-    if content.trim().is_empty() { return Err("الذاكرة فارغة".into()); }
+fn list_memories(app: AppHandle) -> Result<Vec<MemoryItem>, String> {
     let conn=db(&app)?;
-    conn.execute("INSERT INTO memories(content) VALUES(?1)",[content.trim()]).map_err(|e|e.to_string())?;
-    conn.execute("INSERT INTO memory_search(content) VALUES(?1)",[content.trim()]).map_err(|e|e.to_string())?;
+    let mut stmt=conn.prepare("SELECT id,content,source,created_at FROM memories ORDER BY id DESC").map_err(|e|e.to_string())?;
+    let rows=stmt.query_map([],|r|Ok(MemoryItem{id:r.get(0)?,content:r.get(1)?,source:r.get(2)?,created_at:r.get(3)?})).map_err(|e|e.to_string())?;
+    rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())
+}
+
+#[tauri::command]
+fn update_memory(app: AppHandle, id: i64, content: String) -> Result<(), String> {
+    let value=content.trim();
+    if value.is_empty() || value.chars().count()>1000 { return Err("الذاكرة يجب أن تكون بين حرف واحد و1000 حرف".into()); }
+    let conn=db(&app)?;
+    let changed=conn.execute("UPDATE memories SET content=?1 WHERE id=?2",params![value,id]).map_err(|e|e.to_string())?;
+    if changed==0 { return Err("الذاكرة غير موجودة".into()); }
+    conn.execute("DELETE FROM memory_search",[]).map_err(|e|e.to_string())?;
+    conn.execute("INSERT INTO memory_search(content) SELECT content FROM memories",[]).map_err(|e|e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn delete_memory(app: AppHandle, id: i64) -> Result<(), String> {
+    let conn=db(&app)?;
+    conn.execute("DELETE FROM memories WHERE id=?1",[id]).map_err(|e|e.to_string())?;
+    conn.execute("DELETE FROM memory_search",[]).map_err(|e|e.to_string())?;
+    conn.execute("INSERT INTO memory_search(content) SELECT content FROM memories",[]).map_err(|e|e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn save_memory(app: AppHandle, content: String) -> Result<(), String> {
+    let value=content.trim();
+    if value.is_empty() || value.chars().count()>1000 { return Err("الذاكرة يجب أن تكون بين حرف واحد و1000 حرف".into()); }
+    let conn=db(&app)?;
+    conn.execute("INSERT INTO memories(content) VALUES(?1)",[value]).map_err(|e|e.to_string())?;
+    conn.execute("INSERT INTO memory_search(content) VALUES(?1)",[value]).map_err(|e|e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn list_scheduled_tasks(app: AppHandle) -> Result<Vec<ScheduledTask>, String> {
+    let conn=db(&app)?;
+    let mut stmt=conn.prepare("SELECT id,title,due_at,repeat_seconds,enabled,last_fired FROM scheduled_tasks ORDER BY due_at").map_err(|e|e.to_string())?;
+    let rows=stmt.query_map([],|r|Ok(ScheduledTask{id:r.get(0)?,title:r.get(1)?,due_at:r.get(2)?,repeat_seconds:r.get(3)?,enabled:r.get::<_,i64>(4)?!=0,last_fired:r.get(5)?})).map_err(|e|e.to_string())?;
+    rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())
+}
+
+#[tauri::command]
+fn create_scheduled_task(app: AppHandle, task: ScheduledTaskInput) -> Result<i64,String> {
+    let title=task.title.trim();
+    if title.is_empty() || title.chars().count()>160 { return Err("اسم المهمة يجب أن يكون بين 1 و160 حرفًا".into()); }
+    let repeat=task.repeat_seconds.unwrap_or(0);
+    if repeat!=0 && repeat<60 { return Err("أقل تكرار مسموح به دقيقة واحدة".into()); }
+    let conn=db(&app)?;
+    conn.execute("INSERT INTO scheduled_tasks(title,due_at,repeat_seconds,enabled) VALUES(?1,?2,?3,?4)",params![title,task.due_at,repeat,task.enabled.unwrap_or(true) as i64]).map_err(|e|e.to_string())?;
+    Ok(conn.last_insert_rowid())
+}
+
+#[tauri::command]
+fn update_scheduled_task(app: AppHandle, id: i64, task: ScheduledTaskInput) -> Result<(),String> {
+    let title=task.title.trim();
+    if title.is_empty() || title.chars().count()>160 { return Err("اسم المهمة يجب أن يكون بين 1 و160 حرفًا".into()); }
+    let repeat=task.repeat_seconds.unwrap_or(0);
+    if repeat!=0 && repeat<60 { return Err("أقل تكرار مسموح به دقيقة واحدة".into()); }
+    let conn=db(&app)?;
+    let changed=conn.execute("UPDATE scheduled_tasks SET title=?1,due_at=?2,repeat_seconds=?3,enabled=?4 WHERE id=?5",params![title,task.due_at,repeat,task.enabled.unwrap_or(true) as i64,id]).map_err(|e|e.to_string())?;
+    if changed==0 { return Err("المهمة غير موجودة".into()); }
+    Ok(())
+}
+
+#[tauri::command]
+fn delete_scheduled_task(app: AppHandle, id: i64) -> Result<(),String> {
+    db(&app)?.execute("DELETE FROM scheduled_tasks WHERE id=?1",[id]).map_err(|e|e.to_string())?;
     Ok(())
 }
 
@@ -437,8 +518,8 @@ async fn check_updates() -> Result<serde_json::Value, String> {
 
 fn main() {
     tauri::Builder::default()
-        .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,download_voice_model,transcribe_audio,save_memory,save_feedback,get_local_status,stop_local_model,check_updates])
+        .setup(|app| {\n            let handle=app.handle().clone();\n            std::thread::spawn(move || loop {\n                std::thread::sleep(Duration::from_secs(5));\n                let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_secs() as i64).unwrap_or(0);\n                if let Ok(conn)=db(&handle) {\n                    let due={ let mut stmt=match conn.prepare("SELECT id,title,repeat_seconds FROM scheduled_tasks WHERE enabled=1 AND due_at<=?1") { Ok(s)=>s,Err(_)=>continue };\n                        let rows=match stmt.query_map([now],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?))) { Ok(r)=>r,Err(_)=>continue }; rows.filter_map(Result::ok).collect::<Vec<_>>() };\n                    for (id,title,repeat) in due { let _=handle.emit("scheduled-task-due",serde_json::json!({"id":id,"title":title,"fired_at":now}));\n                        if repeat>0 { let _=conn.execute("UPDATE scheduled_tasks SET due_at=?1,last_fired=?2 WHERE id=?3",params![now+repeat,now,id]); } else { let _=conn.execute("UPDATE scheduled_tasks SET enabled=0,last_fired=?1 WHERE id=?2",params![now,id]); }\n                    }\n                }\n            });\n            Ok(())\n        })\n        .manage(RuntimeState::default())
+        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,save_feedback,get_local_status,stop_local_model,check_updates])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
