@@ -72,7 +72,7 @@ const MODELS: [ModelSpec; 3] = [
         repo: "bartowski/Qwen_Qwen3-0.6B-GGUF",
         revision: "7bcae0bc7b0606f1e948f8cdb31b98a2c10635db",
         license: "Apache-2.0",
-        sha256: Some("4c42fc7355a3c2df336e365cfdb3462ca41e34ca"),
+        sha256: None,
     },
 ];
 
