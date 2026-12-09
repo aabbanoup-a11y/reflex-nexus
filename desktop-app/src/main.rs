@@ -497,9 +497,11 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
     ];
     // Alternate the final synthesis engine; neither local model owns a permanent job.
     let synthesis_port = if user_turns % 2 == 0 { LLAMA_PORT } else { QWEN_PORT };
-    let answer = ask_local(synthesis_port, &synthesis, 340).await
-        .or_else(|_| ask_local(if synthesis_port == QWEN_PORT {LLAMA_PORT} else {QWEN_PORT}, &synthesis, 340).now_or_never().unwrap_or(Err("لا يوجد محرك محلي متاح للتوليف".into())))
-        .unwrap_or_else(|_| format!("تعذر التوليف النهائي الآلي. النتيجة تحتاج مراجعة: {}", debate_log.join("\n\n")));
+    let answer = match ask_local(synthesis_port, &synthesis, 340).await {
+        Ok(value) => value,
+        Err(_) => ask_local(if synthesis_port == QWEN_PORT { LLAMA_PORT } else { QWEN_PORT }, &synthesis, 340).await
+            .unwrap_or_else(|_| format!("تعذر التوليف النهائي الآلي. النتيجة تحتاج مراجعة: {}", debate_log.join("\n\n"))),
+    };
     conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'qwen-0.5b+llama-1b')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
 
     // Extract only durable, non-sensitive facts explicitly stated by the user.
