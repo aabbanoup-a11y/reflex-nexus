@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Link } from "@tanstack/react-router";
-import { AlertCircle, CheckCircle2, Loader2, Send, Settings2, WifiOff } from "lucide-react";
+import { AlertCircle, Loader2, Paperclip, Send, Settings2, WifiOff, X } from "lucide-react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -42,7 +42,7 @@ export function UnifiedChat() {
   const historyFn = useServerFn(getUnifiedHistory);
   const memoryFn = useServerFn(getMemoryState);
   const setMemory = useServerFn(setMemorySettings);
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState("");\n  const [files, setFiles] = useState<File[]>([]);\n  const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [settings, setSettings] = useState(false);
@@ -161,6 +161,6 @@ export function UnifiedChat() {
     </section>
     {notice && <p role="status" className="mb-3 flex items-start gap-2 text-sm text-muted-foreground"><AlertCircle className="mt-0.5 size-4 shrink-0" />{notice}</p>}
     {authError && ready && !user && <p role="alert" className="border-t border-border py-3 text-sm text-destructive">تعذر بدء الاستخدام المباشر: {authError}. تحقق من تفعيل Anonymous Sign-ins في إعدادات Supabase.</p>}
-    <form className="sticky bottom-0 flex items-end gap-2 border-t border-border bg-background py-3" onSubmit={(event) => { event.preventDefault(); void send(); }}><Textarea aria-label="رسالتك إلى AbanoubAI" placeholder="اكتب رسالتك…" value={input} disabled={!ready || busy !== "" || !user} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} className="max-h-40 min-h-14 flex-1 resize-none" /><Button type="submit" size="icon" className="size-12 shrink-0" disabled={!input.trim() || Boolean(busy) || !user} aria-label="إرسال الرسالة" title="إرسال"><Send className="size-5" /></Button></form>
+    {files.length > 0 && <div className="mb-2 flex flex-wrap gap-2" aria-label="المرفقات المحددة">{files.map((file, index) => <span key={`${file.name}-${index}`} className="inline-flex max-w-full items-center gap-2 rounded-full border border-border px-3 py-1 text-xs"><Paperclip className="size-3 shrink-0" /><span className="max-w-48 truncate">{file.name}</span><button type="button" aria-label={`إزالة ${file.name}`} onClick={() => setFiles((current) => current.filter((_, i) => i !== index))}><X className="size-3" /></button></span>)}</div>}\n    <form className="sticky bottom-0 flex items-end gap-2 border-t border-border bg-background py-3" onSubmit={(event) => { event.preventDefault(); void send(); }}><input ref={fileInput} type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif,.txt,.md,.csv,.json" className="sr-only" onChange={(event) => { const selected = Array.from(event.target.files ?? []); setFiles((current) => [...current, ...selected]); event.target.value = ""; }} /><Button type="button" variant="outline" size="icon" className="size-12 shrink-0" aria-label="إرفاق ملفات" title="إرفاق ملفات" disabled={!ready || Boolean(busy) || !user} onClick={() => fileInput.current?.click()}><Paperclip className="size-5" /></Button><Textarea aria-label="رسالتك إلى AbanoubAI" placeholder="اكتب رسالتك…" value={input} disabled={!ready || busy !== "" || !user} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} className="max-h-40 min-h-14 flex-1 resize-none" /><Button type="submit" size="icon" className="size-12 shrink-0" disabled={(!input.trim() && files.length === 0) || Boolean(busy) || !user} aria-label="إرسال الرسالة" title="إرسال"><Send className="size-5" /></Button></form>
   </main>;
 }
