@@ -60,6 +60,17 @@ jobs:
           if (-not $exe) { throw "llama-server.exe was not produced" }
           Copy-Item $exe.FullName desktop-app/binaries/llama-server.exe -Force
           Get-Item desktop-app/binaries/llama-server.exe | Format-List Name,Length
+      - name: Build offline Whisper speech recognizer
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch v1.7.6 https://github.com/ggml-org/whisper.cpp.git build/whisper-src
+          cmake -S build/whisper-src -B build/whisper -A x64 -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_BUILD_SERVER=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DBUILD_SHARED_LIBS=OFF
+          cmake --build build/whisper --config Release --target whisper-cli --parallel 2
+          New-Item -ItemType Directory -Force desktop-app/binaries | Out-Null
+          $exe = Get-ChildItem -Path build/whisper -Filter whisper-cli.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { throw "whisper-cli.exe was not produced" }
+          Copy-Item $exe.FullName desktop-app/binaries/whisper-cli.exe -Force
+          Get-Item desktop-app/binaries/whisper-cli.exe | Format-List Name,Length
       - name: Download and smoke-test both local models concurrently on CPU
         shell: pwsh
         run: |
