@@ -5,6 +5,7 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -15,8 +16,9 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::{io::AsyncWriteExt, time::sleep};
 
-const PORT: u16 = 39281;
-const API: &str = "http://127.0.0.1:39281/v1/chat/completions";
+const QWEN_PORT: u16 = 39281;
+const LLAMA_PORT: u16 = 39282;
+fn port_for(id: &str) -> Result<u16, String> { match id { "qwen-0.5b" => Ok(QWEN_PORT), "llama-1b" => Ok(LLAMA_PORT), _ => Err("النموذج غير معروف".into()) } }
 
 #[derive(Clone, Serialize)]
 struct ModelInfo {
@@ -62,8 +64,7 @@ const MODELS: [ModelSpec; 2] = [
 
 #[derive(Default)]
 struct RuntimeState {
-    child: Mutex<Option<Child>>,
-    active_model: Mutex<Option<String>>,
+    children: Mutex<HashMap<String, Child>>,
 }
 
 #[derive(Serialize)]
@@ -132,11 +133,11 @@ fn model_path(models: &Path, model: &ModelSpec) -> PathBuf { models.join(model.f
 #[tauri::command]
 fn list_models(app: AppHandle, state: State<'_, RuntimeState>) -> Result<Vec<ModelInfo>, String> {
     let (_, dir) = app_dirs(&app)?;
-    let active = state.active_model.lock().map_err(|e| e.to_string())?.clone();
+    let active = state.children.lock().map_err(|e| e.to_string())?.keys().cloned().collect::<Vec<_>>();
     Ok(MODELS.iter().map(|m| ModelInfo {
         id: m.id, name: m.name, filename: m.filename, bytes: m.bytes, license: m.license,
         downloaded: model_path(&dir, m).metadata().map(|x| x.len() == m.bytes).unwrap_or(false),
-        active: active.as_deref() == Some(m.id),
+        active: active.iter().any(|id| id == m.id),
     }).collect())
 }
 
@@ -185,10 +186,9 @@ async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
 }
 
 fn stop_child(state: &RuntimeState) {
-    if let Ok(mut slot) = state.child.lock() {
-        if let Some(mut child) = slot.take() { let _ = child.kill(); let _ = child.wait(); }
+    if let Ok(mut children) = state.children.lock() {
+        for (_, mut child) in children.drain() { let _ = child.kill(); let _ = child.wait(); }
     }
-    if let Ok(mut active) = state.active_model.lock() { *active = None; }
 }
 
 fn server_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -199,41 +199,52 @@ fn server_path(app: &AppHandle) -> Result<PathBuf, String> {
 
 async fn ensure_server(app: &AppHandle, state: &RuntimeState, id: &str) -> Result<(), String> {
     let model = spec(id)?;
+    let port = port_for(id)?;
     let (_, dir) = app_dirs(app)?;
     let path = model_path(&dir, model);
     if !path.metadata().map(|m| m.len() == model.bytes).unwrap_or(false) {
-        return Err("نزّل النموذج أولًا من مدير النماذج".into());
+        return Err(format!("نزّل نموذج {} أولًا من مدير النماذج", model.name));
     }
-    let already = state.active_model.lock().map_err(|e| e.to_string())?.as_deref() == Some(id);
-    if !already {
-        stop_child(state);
+    let running = state.children.lock().map_err(|e| e.to_string())?.contains_key(id);
+    if !running {
         let exe = server_path(app)?;
         let child = Command::new(exe)
-            .arg("--model").arg(&path).arg("--host").arg("127.0.0.1").arg("--port").arg(PORT.to_string())
+            .arg("--model").arg(&path).arg("--host").arg("127.0.0.1").arg("--port").arg(port.to_string())
             .arg("--ctx-size").arg("1024").arg("--threads").arg("2").arg("--threads-batch").arg("2")
             .arg("--n-gpu-layers").arg("0").arg("--no-webui")
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-            .spawn().map_err(|e| format!("تعذر تشغيل المحرك المحلي: {e}"))?;
-        *state.child.lock().map_err(|e| e.to_string())? = Some(child);
-        *state.active_model.lock().map_err(|e| e.to_string())? = Some(id.to_string());
+            .spawn().map_err(|e| format!("تعذر تشغيل النموذج المحلي {}: {e}", model.name))?;
+        state.children.lock().map_err(|e| e.to_string())?.insert(id.to_string(), child);
     }
     let client = Client::new();
     for _ in 0..60 {
-        if client.get(format!("http://127.0.0.1:{PORT}/health")).send().await.map(|r| r.status().is_success()).unwrap_or(false) { return Ok(()); }
+        if client.get(format!("http://127.0.0.1:{port}/health")).send().await.map(|r| r.status().is_success()).unwrap_or(false) { return Ok(()); }
         sleep(Duration::from_millis(500)).await;
     }
-    stop_child(state);
-    Err("النموذج لم يبدأ خلال 30 ثانية. جرّب النموذج الأصغر أو أغلق البرامج الأخرى.".into())
+    Err(format!("النموذج {} لم يبدأ خلال 30 ثانية. تحقق من ذاكرة الجهاز.", model.name))
+}
+
+async fn ask_local(port: u16, messages: &[serde_json::Value], max_tokens: u32) -> Result<String, String> {
+    let client = Client::builder().timeout(Duration::from_secs(240)).build().map_err(|e| e.to_string())?;
+    let result = client.post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
+        .json(&serde_json::json!({"model":"local-model","messages":messages,"temperature":0.35,"max_tokens":max_tokens,"stream":false}))
+        .send().await.map_err(|e| format!("فشل الاتصال بالنموذج على المنفذ {port}: {e}"))?;
+    if !result.status().is_success() { return Err(format!("المحرك المحلي أعاد الحالة {}", result.status())); }
+    let body: serde_json::Value = result.json().await.map_err(|e| e.to_string())?;
+    let answer = body["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string();
+    if answer.is_empty() { return Err("النموذج لم يُنتج ردًا".into()); }
+    Ok(answer)
 }
 
 #[tauri::command]
-async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, model_id: String, message: String) -> Result<ChatReply, String> {
+async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: String) -> Result<ChatReply, String> {
     if message.trim().is_empty() { return Err("اكتب رسالة أولًا".into()); }
-    ensure_server(&app, &state, &model_id).await?;
-    let conn = db(&app)?;
+    ensure_server(&app, &state, "qwen-0.5b").await?;
+    ensure_server(&app, &state, "llama-1b").await?;
+    let mut conn = db(&app)?;
     let conversation_id = "local-default";
     conn.execute("INSERT OR IGNORE INTO conversations(id,title) VALUES(?1,?2)", params![conversation_id, message.chars().take(60).collect::<String>()]).map_err(|e| e.to_string())?;
-    conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'user',?2,?3)", params![conversation_id,message,model_id]).map_err(|e| e.to_string())?;
+    conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'user',?2,'both-local')", params![conversation_id,message]).map_err(|e| e.to_string())?;
     let mut history = Vec::<serde_json::Value>::new();
     let mut stmt = conn.prepare("SELECT role,content FROM messages WHERE conversation_id=?1 ORDER BY id DESC LIMIT 12").map_err(|e| e.to_string())?;
     let rows = stmt.query_map([conversation_id], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(|e| e.to_string())?;
@@ -242,18 +253,36 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, model_id: St
     let memories = {
         let mut s=conn.prepare("SELECT content FROM memories ORDER BY id DESC LIMIT 12").map_err(|e|e.to_string())?;
         let rows=s.query_map([],|r|r.get::<_,String>(0)).map_err(|e|e.to_string())?;
-        rows.filter_map(Result::ok).collect::<Vec<_>>().join("\n")
+        rows.filter_map(Result::ok).collect::<Vec<_>>().join("
+")
     };
-    let mut messages = vec![serde_json::json!({"role":"system","content":format!("أنت مساعد AbanoubAI المحلي. أجب بالعربية بوضوح. لا تدّع تنفيذ أدوات أو اتصال بالإنترنت. استخدم الذكريات التالية عند صلتها بالسؤال: {memories}")})];
+    let system = format!("أنت مساعد AbanoubAI المحلي. أجب بالعربية بوضوح. لا تدّع تنفيذ أدوات أو اتصال بالإنترنت. استخدم الذكريات التالية عند صلتها بالسؤال: {memories}");
+    let mut messages = vec![serde_json::json!({"role":"system","content":system})];
     messages.extend(history);
-    let client=Client::builder().timeout(Duration::from_secs(180)).build().map_err(|e|e.to_string())?;
-    let result=client.post(API).json(&serde_json::json!({"model":"local-model","messages":messages,"temperature":0.4,"max_tokens":256,"stream":false})).send().await.map_err(|e|format!("فشل الاتصال بالمحرك المحلي: {e}"))?;
-    if !result.status().is_success() { return Err(format!("المحرك المحلي أعاد الحالة {}",result.status())); }
-    let body:serde_json::Value=result.json().await.map_err(|e|e.to_string())?;
-    let answer=body["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string();
-    if answer.is_empty() { return Err("النموذج لم يُنتج ردًا".into()); }
-    conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,?3)",params![conversation_id,answer,model_id]).map_err(|e|e.to_string())?;
-    Ok(ChatReply{text:answer,model:model_id})
+    let qwen_messages = messages.clone();
+    let llama_messages = messages.clone();
+    let (qwen, llama) = tokio::join!(ask_local(QWEN_PORT, &qwen_messages, 220), ask_local(LLAMA_PORT, &llama_messages, 220));
+    let qwen_text = qwen.map_err(|e| format!("Qwen: {e}"))?;
+    let llama_text = llama.map_err(|e| format!("Llama: {e}"))?;
+    let synthesis = vec![
+      serde_json::json!({"role":"system","content":"أنت منسق النموذجين المحليين. ادمج أفضل ما في الردين، صحح التعارضات، ولا تخترع حقائق. أجب للمستخدم بالعربية مباشرة."}),
+      serde_json::json!({"role":"user","content":format!("سؤال المستخدم: {message}
+
+مسودة Qwen:
+{qwen_text}
+
+مسودة Llama:
+{llama_text}
+
+اكتب إجابة موحدة دقيقة ومختصرة.")})
+    ];
+    let answer = ask_local(QWEN_PORT, &synthesis, 420).await.unwrap_or_else(|_| format!("Qwen:
+{qwen_text}
+
+Llama:
+{llama_text}"));
+    conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'qwen-0.5b+llama-1b')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
+    Ok(ChatReply{text:answer,model:"Qwen + Llama (collaborative)".into()})
 }
 
 #[tauri::command]
@@ -279,9 +308,9 @@ fn get_local_status(app: AppHandle, state: State<'_, RuntimeState>) -> Result<se
     let conn=db(&app)?;
     let memories:i64=conn.query_row("SELECT COUNT(*) FROM memories",[],|r|r.get(0)).map_err(|e|e.to_string())?;
     let feedback:i64=conn.query_row("SELECT COUNT(*) FROM feedback",[],|r|r.get(0)).map_err(|e|e.to_string())?;
-    let active=state.active_model.lock().map_err(|e|e.to_string())?.clone();
+    let active=state.children.lock().map_err(|e|e.to_string())?.keys().cloned().collect::<Vec<_>>();
     let installed=MODELS.iter().filter(|m|model_path(&dir,m).metadata().map(|x|x.len()==m.bytes).unwrap_or(false)).count();
-    Ok(serde_json::json!({"offline_database":"ready","installed_models":installed,"active_model":active,"memories":memories,"feedback_records":feedback,"auto_training":false,"improvement":"local memory + feedback + retrieval; model weights remain unchanged"}))
+    Ok(serde_json::json!({"offline_database":"ready","installed_models":installed,"active_models":active,"memories":memories,"feedback_records":feedback,"auto_training":false,"improvement":"local memory + feedback + retrieval; model weights remain unchanged"}))
 }
 
 #[tauri::command]
