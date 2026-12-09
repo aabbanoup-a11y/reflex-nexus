@@ -1,4 +1,4 @@
-export type TaskTier = "simple" | "standard" | "complex" | "code" | "multimodal";
+export type TaskTier = "simple" | "standard" | "complex" | "code" | "complex-code" | "multimodal";
 export type TaskMedia = { image?: boolean; document?: boolean; audio?: boolean; video?: boolean };
 
 const COMPLEX_SIGNALS = /\b(architect|architecture|debug|refactor|security audit|benchmark|research|compare|strategy|roadmap|migration|design system|multi.?step|production|scalable)\b|تحليل عميق|بحث شامل|قارن|خطه متكامله|خطة متكاملة|هندسه|هندسة|معماريه|معمارية|راجع الكود|اصلح|أصلح|اختبر|اختبارات|تطبيق كامل|مشروع كامل|بناء نظام|استراتيجيه|استراتيجية/i;
@@ -26,6 +26,15 @@ export function modelOrderForTask(tier: TaskTier): string[] {
         "anthropic/claude-haiku-4-5",
         "openai/gpt-5.4",
         "cf/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      ];
+    case "complex-code":
+      return [
+        "cf/@cf/moonshotai/kimi-k2.7-code",
+        "cf/@cf/qwen/qwen2.5-coder-32b-instruct",
+        "anthropic/claude-opus-5-5",
+        "openai/gpt-5.5-pro",
+        "google/gemini-3.1-pro-preview",
+        "cf/@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
       ];
     case "code":
       return [
