@@ -100,6 +100,32 @@ fn app_dirs(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     Ok((base, models))
 }
 
+fn seed_offline_assets(app: &AppHandle) -> Result<(), String> {
+    let resource = app.path().resource_dir().map_err(|e| e.to_string())?;
+    let (base, models_dir) = app_dirs(app)?;
+    let bundled_models = resource.join("binaries").join("models");
+    for model in MODELS.iter() {
+        let destination = model_path(&models_dir, model);
+        let valid_existing = destination.metadata().map(|m| m.len() == model.bytes).unwrap_or(false);
+        if !valid_existing {
+            let source = bundled_models.join(model.filename);
+            if source.metadata().map(|m| m.len() == model.bytes).unwrap_or(false) {
+                let temp = destination.with_extension("gguf.seed");
+                fs::copy(&source, &temp).map_err(|e| format!("تعذر تجهيز النموذج المحلي {}: {e}", model.name))?;
+                fs::rename(&temp, &destination).map_err(|e| format!("تعذر تثبيت النموذج المحلي {}: {e}", model.name))?;
+            }
+        }
+    }
+    let whisper_source = resource.join("binaries").join("whisper").join("ggml-tiny.bin");
+    let whisper_destination = base.join("ggml-tiny.bin");
+    let whisper_ready = whisper_destination.metadata().map(|m| m.len() > 50_000_000).unwrap_or(false);
+    if !whisper_ready && whisper_source.metadata().map(|m| m.len() > 50_000_000).unwrap_or(false) {
+        let temp = base.join("ggml-tiny.bin.seed");
+        fs::copy(&whisper_source, &temp).map_err(|e| format!("تعذر تجهيز نموذج الاستماع المحلي: {e}"))?;
+        fs::rename(&temp, &whisper_destination).map_err(|e| format!("تعذر تثبيت نموذج الاستماع المحلي: {e}"))?;
+    }
+    Ok(())
+}
 fn db(app: &AppHandle) -> Result<Connection, String> {
     let (base, _) = app_dirs(app)?;
     let conn = Connection::open(base.join("abanoubai-local.sqlite3")).map_err(|e| e.to_string())?;
@@ -652,6 +678,7 @@ fn main() {
     tauri::Builder::default()
         .setup(|app| {
             let handle=app.handle().clone();
+            if let Err(error)=seed_offline_assets(&handle) { eprintln!("Offline asset staging warning: {error}"); }
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(5));
                 let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_secs() as i64).unwrap_or(0);
