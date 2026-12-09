@@ -81,6 +81,18 @@ jobs:
           New-Item -ItemType Directory -Force desktop-app/binaries | Out-Null
           Copy-Item $exe.FullName desktop-app/binaries/ffmpeg.exe -Force
           Get-Item desktop-app/binaries/ffmpeg.exe | Format-List Name,Length
+      - name: Bundle local Tesseract OCR with Arabic and English data
+        shell: pwsh
+        run: |
+          choco install tesseract --no-progress -y
+          $source = 'C:\Program Files\Tesseract-OCR'
+          if (-not (Test-Path "$source\tesseract.exe")) { throw 'Tesseract executable was not installed' }
+          $target = 'desktop-app/binaries/tesseract'
+          New-Item -ItemType Directory -Force $target | Out-Null
+          Copy-Item "$source\*" $target -Recurse -Force
+          Invoke-WebRequest -Uri 'https://github.com/tesseract-ocr/tessdata_fast/raw/main/ara.traineddata' -OutFile "$target/tessdata/ara.traineddata"
+          if (-not (Test-Path "$target/tessdata/eng.traineddata")) { throw 'English OCR data missing' }
+          Get-Item "$target/tesseract.exe","$target/tessdata/ara.traineddata" | Format-Table Name,Length
       - name: Download and smoke-test both local models concurrently on CPU
         shell: pwsh
         run: |
