@@ -97,6 +97,7 @@ export function UnifiedChat() {
     setInput(""); setNotice(""); setBusy("حفظ الرسالة وبدء التنسيق");
     const displayText = attachments.length ? `${message}\n\nالمرفقات: ${attachments.map((item) => item.name).join("، ")}` : message;
     const request = push("me", displayText);
+    let localFallbackSucceeded = false;
     try {
       if (!online || runtime === "local") {
         if (attachments.length) throw new Error("تحليل المرفقات يحتاج اتصالًا سحابيًا حاليًا. احتفظت بالملفات المرفوعة ولم أرسلها إلى نموذج غير قادر على قراءتها.");
@@ -140,11 +141,39 @@ export function UnifiedChat() {
       }
       if (!terminal) throw new Error("انقطع الاتصال قبل وصول النتيجة؛ لا يعاد تنفيذ الطلب تلقائيًا.");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "تعذر إكمال الرد");
+      const cloudError = error instanceof Error ? error.message : "تعذر إكمال الرد";
+      if (online && runtime === "auto" && attachments.length === 0) {
+        try {
+          const { runLocal } = await import("@/lib/local-llm");
+          let answer = "";
+          let modelUsed = "";
+          for (const model of LOCAL_MODELS) {
+            try {
+              answer = await runLocal(model, "أنت AbanoubAI. رد بالعربية. أنت تعمل محليًا الآن؛ لا تدّع تنفيذ أي أداة أو عملية سحابية.", [...entries, request].map((row) => ({ who: row.who, text: row.content })), setBusy);
+              modelUsed = model;
+              break;
+            } catch { /* try the second installed browser model */ }
+          }
+          if (answer) {
+            const reply = push("AbanoubAI", answer);
+            const cached = [...entries, request, reply].slice(-100);
+            setLocalEntries(cached);
+            localStorage.setItem(`abanoubai-chat:${user.id}`, JSON.stringify(cached));
+            setNotice(`تعذر النموذج السحابي؛ تم التحويل إلى ${modelUsed.includes("Qwen") ? "Qwen" : "Llama"} المحلي. لم تُنفذ أدوات سحابية.`);
+            localFallbackSucceeded = true;
+          } else {
+            setNotice(`${cloudError} — لم يتوفر رد محلي بديل على هذا المتصفح.`);
+          }
+        } catch {
+          setNotice(`${cloudError} — لا يتوفر تشغيل محلي على هذا الجهاز/المتصفح.`);
+        }
+      } else {
+        setNotice(cloudError);
+      }
       if (attachments.length) setPending((current) => [...attachments, ...current]);
     } finally {
       setBusy(""); await queryClient.invalidateQueries({ queryKey: ["unified-chat", user.id] });
-      if (online) setOptimistic([]);
+      if (online && !localFallbackSucceeded) setOptimistic([]);
     }
   }
 
