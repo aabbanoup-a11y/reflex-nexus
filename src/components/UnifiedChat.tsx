@@ -42,7 +42,9 @@ export function UnifiedChat() {
   const historyFn = useServerFn(getUnifiedHistory);
   const memoryFn = useServerFn(getMemoryState);
   const setMemory = useServerFn(setMemorySettings);
-  const [input, setInput] = useState("");\n  const [files, setFiles] = useState<File[]>([]);\n  const fileInput = useRef<HTMLInputElement>(null);
+  const [input, setInput] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [settings, setSettings] = useState(false);
@@ -107,7 +109,7 @@ export function UnifiedChat() {
         const mime = file.type || "application/octet-stream";
         const supported = (mime.startsWith("image/") && ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(mime))
           || ["text/plain", "text/markdown", "text/csv", "application/json"].includes(mime)
-          || /\\.(txt|md|csv|json)$/i.test(file.name);
+          || /\.(txt|md|csv|json)$/i.test(file.name);
         if (!supported) throw new Error(`نوع الملف ${file.name} غير مدعوم حاليًا. استخدم صورة أو TXT أو MD أو CSV أو JSON.`);
         const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100) || "attachment";
         const path = `u/${user.id}/${crypto.randomUUID()}-${safeName}`;
