@@ -96,6 +96,8 @@ jobs:
           New-Item -ItemType Directory -Force $voices | Out-Null
           $base = 'https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ar/ar_JO/kareem/medium'
           Invoke-WebRequest -Uri "$base/ar_JO-kareem-medium.onnx" -OutFile "$voices/ar_JO-kareem-medium.onnx"
+          $voiceHash = (Get-FileHash "$voices/ar_JO-kareem-medium.onnx" -Algorithm SHA256).Hash.ToLower()
+          if ($voiceHash -ne '9e95cab07b679da603bba17c4dec7ab3111320571964ee95c0379603c086491e') { throw 'Arabic Piper voice SHA-256 mismatch' }
           Invoke-WebRequest -Uri "$base/ar_JO-kareem-medium.onnx.json" -OutFile "$voices/ar_JO-kareem-medium.onnx.json"
           $piper = Get-ChildItem $target -Filter piper.exe -Recurse | Select-Object -First 1
           if (-not $piper) { throw 'Bundled Piper executable missing after staging' }
