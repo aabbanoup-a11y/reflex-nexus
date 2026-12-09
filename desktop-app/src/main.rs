@@ -420,7 +420,7 @@ async fn extract_attachment(app: AppHandle, filename: String, encoded: String) -
         String::from_utf8(bytes).map_err(|_|"الملف النصي ليس بترميز UTF-8 صالح".to_string())?
     } else if lower.ends_with(".mp4") || lower.ends_with(".mov") || lower.ends_with(".mkv") || lower.ends_with(".webm") || lower.ends_with(".mp3") || lower.ends_with(".m4a") || lower.ends_with(".aac") || lower.ends_with(".ogg") || lower.ends_with(".flac") {
         let resource=app.path().resource_dir().map_err(|e|e.to_string())?;
-        let ffmpeg=[resource.join("binaries").join("ffmpeg.exe"),resource.join("ffmpeg.exe")].into_iter().find(|p|p.exists()).ok_or_else(||"محرك FFmpeg غير موجود في الحزمة".to_string())?;
+        let ffmpeg=[resource.join("binaries").join("ffmpeg").join("ffmpeg.exe"),resource.join("binaries").join("ffmpeg.exe"),resource.join("ffmpeg.exe")].into_iter().find(|p|p.exists()).ok_or_else(||"محرك FFmpeg غير موجود في الحزمة".to_string())?;
         let (_,dir)=app_dirs(&app)?;
         let stem=format!("video-{}",std::process::id());
         let input=dir.join(format!("{stem}.video"));
