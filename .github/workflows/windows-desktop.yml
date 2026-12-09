@@ -273,7 +273,7 @@ jobs:
         run: npm run build --prefix ui
       - name: Run desktop Rust unit tests
         working-directory: desktop-app
-        run: cargo test --locked
+        run: cargo test
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
       - name: Build Windows MSI and NSIS installer
