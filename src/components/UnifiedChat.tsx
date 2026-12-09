@@ -173,7 +173,7 @@ export function UnifiedChat() {
       } else {
         setNotice(cloudError);
       }
-      if (attachments.length) setPending((current) => [...attachments, ...current]);
+      if (selected.length) setPending((current) => [...selected, ...current]);
     } finally {
       setBusy(""); await queryClient.invalidateQueries({ queryKey: ["unified-chat", user.id] });
       if (online && !localFallbackSucceeded) setOptimistic([]);
