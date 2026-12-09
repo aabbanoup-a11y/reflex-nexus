@@ -121,7 +121,7 @@ jobs:
       - name: Arabic speech round-trip smoke test (Piper TTS to Whisper STT)
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri 'https://huggingface.co/ggerganov/whisper.cpp/resolve/v1.7.6/ggml-tiny.bin?download=true' -OutFile build/ggml-tiny.bin
+          Invoke-WebRequest -Uri 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin?download=true' -OutFile build/ggml-tiny.bin
           $whisperBundle = 'desktop-app/binaries/whisper'
           New-Item -ItemType Directory -Force $whisperBundle | Out-Null
           Copy-Item 'build/ggml-tiny.bin' "$whisperBundle/ggml-tiny.bin" -Force
