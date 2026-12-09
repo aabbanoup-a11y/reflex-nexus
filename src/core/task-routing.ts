@@ -2,7 +2,7 @@ export type TaskTier = "simple" | "standard" | "complex" | "code" | "complex-cod
 export type TaskMedia = { image?: boolean; document?: boolean; audio?: boolean; video?: boolean };
 
 const COMPLEX_SIGNALS = /\b(architect|architecture|debug|refactor|security audit|benchmark|research|compare|strategy|roadmap|migration|design system|multi.?step|production|scalable)\b|تحليل عميق|بحث شامل|قارن|خطه متكامله|خطة متكاملة|هندسه|هندسة|معماريه|معمارية|راجع الكود|اصلح|أصلح|اختبر|اختبارات|تطبيق كامل|مشروع كامل|بناء نظام|استراتيجيه|استراتيجية/i;
-const CODE_SIGNALS = /\b(code|coding|typescript|javascript|rust|python|sql|api|database|github|bug|compiler|build|deploy|react|tauri|supabase|cloudflare)\b|برمجه|برمجة|كود|مشكله برمجيه|مشكلة برمجية|مستودع|مستودع|داتابيز|قاعدة بيانات|نشر التطبيق/i;
+const CODE_SIGNALS = /\b(code|coding|typescript|javascript|rust|python|sql|api|database|github|bug|compiler|build|deploy|react|tauri|supabase|cloudflare)\b|برمجه|برمجة|كود|مشكله برمجيه|مشكلة برمجية|مستودع|مستودع|داتابيز|قاعدة بيانات|نشر التطبيق|تطبيق كامل|قاعدة البيانات|هندسة|مشروع برمجي/i;
 const SIMPLE_SIGNALS = /^(hi|hello|thanks|thank you|مرحبا|أهلا|اهلا|شكرا|شكرًا|تمام|نعم|لا|موافق)[.!؟\s]*$/i;
 
 export function routeTask(message: string, media: TaskMedia = {}): TaskTier {
