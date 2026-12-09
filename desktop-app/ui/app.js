@@ -2,17 +2,21 @@ const invoke=window.__TAURI__.core.invoke;const listen=window.__TAURI__.event.li
 const $=id=>document.getElementById(id);let busy=false;let recorder=null;let mediaStream=null;let audioChunks=[];let lastAnswer="";let recordingTimer=null;
 const fmt=n=>(n/1e9).toFixed(2)+" GB";
 const activity=[];
-function logActivity(title,status,detail=""){
- activity.unshift({title,status,detail,at:new Date().toLocaleString()});
- const host=$("activity-list"); if(!host)return;
- host.innerHTML="";
- for(const item of activity.slice(0,100)){
+function renderActivity(items){
+ const host=$("activity-list");if(!host)return;host.innerHTML="";
+ for(const item of items){
   const card=document.createElement("article");card.className="memory-item";
   const heading=document.createElement("b");heading.textContent=item.title+" · "+item.status;
-  const meta=document.createElement("small");meta.textContent=item.at;
-  const body=document.createElement("p");body.textContent=item.detail;
+  const meta=document.createElement("small");meta.textContent=item.created_at||item.at||"";
+  const body=document.createElement("p");body.textContent=item.detail||"";
   card.append(heading,meta,body);host.append(card);
  }
+}
+async function refreshActivity(){try{renderActivity(await invoke("list_activity",{limit:100}));}catch(e){console.warn("Activity Center load failed",e);}}
+function logActivity(title,status,detail=""){
+ activity.unshift({title,status,detail,at:new Date().toLocaleString()});
+ renderActivity(activity);
+ invoke("record_activity",{title,status,detail}).then(refreshActivity).catch(e=>console.warn("Activity persistence failed",e));
 }
 function addBubble(role,text,model){const el=document.createElement("div");el.className="bubble "+role;const tag=document.createElement("small");tag.textContent=role==="user"?"أنت":("النموذجان المحليان · "+(model||"Qwen + Llama"));const body=document.createElement("div");body.textContent=text;el.append(tag,body);$("chat").append(el);$("chat").scrollTop=$("chat").scrollHeight;return el;}
 async function loadModels(){const models=await invoke("list_models");$("model-list").innerHTML="";for(const m of models){const card=document.createElement("div");card.className="model-card";const info=document.createElement("div");const title=document.createElement("h3");title.textContent=m.name;const desc=document.createElement("p");desc.textContent=fmt(m.bytes)+" · "+m.license+" · "+(m.downloaded?"مثبت على الجهاز":"لم يتم تنزيله");const progress=document.createElement("div");progress.className="progress";const bar=document.createElement("span");progress.append(bar);info.append(title,desc,progress);const btn=document.createElement("button");btn.textContent=m.downloaded?(m.active?"قيد التشغيل":"مثبت"): "تنزيل النموذج";btn.disabled=m.downloaded;btn.onclick=async()=>{btn.disabled=true;btn.textContent="جارٍ التنزيل...";try{await invoke("download_model",{id:m.id});btn.textContent="تم التنزيل";await loadModels();}catch(e){alert(String(e));btn.disabled=false;btn.textContent="إعادة المحاولة";}};card.append(info,btn);$("model-list").append(card);}}
@@ -100,7 +104,7 @@ async function loadTasks(){
 }
 $("tasks-nav").onclick=()=>{closePanels();$("tasks-panel").hidden=false;loadTasks();};
 $("memory-nav").onclick=()=>{closePanels();$("memory-panel").hidden=false;loadMemories();};
-$("activity-nav").onclick=()=>{closePanels();$("activity-panel").hidden=false;logActivity("مركز النشاط","جاهز","يعرض سجل هذه الجلسة.");};
+$("activity-nav").onclick=()=>{closePanels();$("activity-panel").hidden=false;refreshActivity();};
 $("close-activity").onclick=()=>$("activity-panel").hidden=true;
 $("models-nav").onclick=()=>{closePanels();$("models-panel").hidden=false;loadModels();};
 $("choose-model").onclick=()=>{closePanels();$("models-panel").hidden=false;loadModels();};
