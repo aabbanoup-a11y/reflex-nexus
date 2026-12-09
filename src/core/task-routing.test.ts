@@ -12,8 +12,8 @@ describe("task-aware model routing", () => {
     expect(modelOrderForTask("code")[0]).toContain("kimi-k2.7-code");
   });
   it("reserves premium candidates for complex multi-step work", () => {
-    expect(routeTask("ابنِ تطبيقًا كاملًا مع هندسة قاعدة البيانات وخطة نشر واختبارات متعددة المراحل")).toBe("complex");
-    expect(modelOrderForTask("complex")[0]).toContain("gemini-3.1-pro");
+    expect(routeTask("ابنِ تطبيقًا كاملًا مع هندسة قاعدة البيانات وخطة نشر واختبارات متعددة المراحل")).toBe("complex-code");
+    expect(modelOrderForTask("complex-code")[0]).toContain("kimi-k2.7-code");
     expect(modelOrderForTask("complex")).toContain("anthropic/claude-opus-5-5");
   });
   it("uses multimodal-capable candidates when attachments are present", () => {
