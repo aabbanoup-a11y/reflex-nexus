@@ -135,9 +135,10 @@ jobs:
         shell: pwsh
         run: |
           $tess = 'desktop-app/binaries/tesseract/tesseract.exe'
-          $env:TESSDATA_PREFIX = (Resolve-Path 'desktop-app/binaries/tesseract').Path
+          $env:TESSDATA_PREFIX = (Resolve-Path 'desktop-app/binaries/tesseract/tessdata').Path
           $langs = & $tess --list-langs 2>&1 | Out-String
-          if ($langs -notmatch 'ara' -or $langs -notmatch 'eng') { throw 'Arabic and English Tesseract language packs are required' }
+          if ($LASTEXITCODE -ne 0) { throw "Tesseract language listing failed: $langs" }
+          if ($langs -notmatch 'ara' -or $langs -notmatch 'eng') { throw "Arabic and English Tesseract language packs are required: $langs" }
           & desktop-app/binaries/ffmpeg/ffmpeg.exe -version | Select-Object -First 1
           if ($LASTEXITCODE -ne 0) { throw 'FFmpeg runtime smoke test failed' }
           Add-Type -AssemblyName System.Drawing
