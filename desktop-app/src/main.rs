@@ -90,8 +90,17 @@ struct ChatReply {
 #[derive(Serialize)]
 struct MemoryItem { id: i64, content: String, source: String, created_at: String }
 
+#[derive(Serialize, Deserialize, Clone)]
+struct MemoryBackupItem { content: String, source: String, created_at: String }
+
+#[derive(Serialize, Deserialize)]
+struct MemoryBackup { format: String, version: u32, exported_at: String, memories: Vec<MemoryBackupItem> }
+
 #[derive(Serialize)]
 struct ScheduledTask { id: i64, title: String, due_at: i64, repeat_seconds: i64, enabled: bool, last_fired: Option<i64> }
+
+#[derive(Serialize)]
+struct ActivityEvent { id: i64, title: String, status: String, detail: String, created_at: String }
 
 #[derive(Serialize)]
 struct TaskNotification { id: i64, task_id: i64, title: String, fired_at: i64 }
@@ -165,6 +174,10 @@ fn db(app: &AppHandle) -> Result<Connection, String> {
            id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, due_at INTEGER NOT NULL,
            repeat_seconds INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1,
            last_fired INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+         );
+         CREATE TABLE IF NOT EXISTS activity_events(
+           id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
+           created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
          );
          CREATE TABLE IF NOT EXISTS task_notifications(
            id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, title TEXT NOT NULL,
@@ -329,11 +342,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
     let rows = stmt.query_map([conversation_id], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(|e| e.to_string())?;
     for row in rows { let (role,content)=row.map_err(|e| e.to_string())?; history.push(serde_json::json!({"role":role,"content":content})); }
     history.reverse();
-    let memories = {
-        let mut s=conn.prepare("SELECT content FROM memories ORDER BY id DESC LIMIT 12").map_err(|e|e.to_string())?;
-        let rows=s.query_map([],|r|r.get::<_,String>(0)).map_err(|e|e.to_string())?;
-        rows.filter_map(Result::ok).collect::<Vec<_>>().join("\n")
-    };
+    let memories = search_memories_conn(&conn, &message, 8)?.join("\n");
     let system = format!("أنت مساعد AbanoubAI المحلي. أجب بالعربية بوضوح. لا تدّع تنفيذ أدوات أو اتصال بالإنترنت. استخدم الذكريات التالية عند صلتها بالسؤال: {memories}");
     let mut messages = vec![serde_json::json!({"role":"system","content":system})];
     messages.extend(history);
@@ -577,6 +586,74 @@ async fn transcribe_audio(app: AppHandle, wav_base64: String) -> Result<String, 
     Ok(result)
 }
 
+fn rebuild_memory_index(conn: &Connection) -> Result<(), String> {
+    conn.execute("DELETE FROM memory_search", []).map_err(|e| e.to_string())?;
+    conn.execute("INSERT INTO memory_search(content) SELECT content FROM memories", []).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn search_memories_conn(conn: &Connection, query: &str, limit: usize) -> Result<Vec<String>, String> {
+    let terms = query.split_whitespace()
+        .map(|part| part.chars().filter(|c| c.is_alphanumeric()).collect::<String>())
+        .filter(|term| term.chars().count() >= 2)
+        .take(12)
+        .collect::<Vec<_>>();
+    if terms.is_empty() {
+        let mut stmt = conn.prepare("SELECT content FROM memories ORDER BY id DESC LIMIT ?1").map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([limit as i64], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+        return rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string());
+    }
+    let expression = terms.iter().map(|term| format!("\"{}\"", term.replace('"', ""))).collect::<Vec<_>>().join(" OR ");
+    let mut stmt = conn.prepare("SELECT content FROM memory_search WHERE memory_search MATCH ?1 ORDER BY rank LIMIT ?2").map_err(|e| e.to_string())?;
+    let rows = stmt.query_map(params![expression, limit as i64], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_memories(app: AppHandle) -> Result<String, String> {
+    let conn = db(&app)?;
+    let mut stmt = conn.prepare("SELECT content,source,created_at FROM memories ORDER BY id").map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], |r| Ok(MemoryBackupItem { content: r.get(0)?, source: r.get(1)?, created_at: r.get(2)? })).map_err(|e| e.to_string())?;
+    let memories = rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+    serde_json::to_string_pretty(&MemoryBackup {
+        format: "abanoubai-memory-backup".into(), version: 1,
+        exported_at: chrono_free_utc_timestamp(), memories
+    }).map_err(|e| e.to_string())
+}
+
+fn chrono_free_utc_timestamp() -> String {
+    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    format!("unix:{seconds}")
+}
+
+#[tauri::command]
+fn import_memories(app: AppHandle, backup_json: String, replace_existing: bool) -> Result<usize, String> {
+    if backup_json.len() > 5_000_000 { return Err("ملف النسخة الاحتياطية أكبر من الحد المسموح (5MB)".into()); }
+    let backup: MemoryBackup = serde_json::from_str(&backup_json).map_err(|e| format!("ملف النسخة الاحتياطية غير صالح: {e}"))?;
+    if backup.format != "abanoubai-memory-backup" || backup.version != 1 { return Err("صيغة أو إصدار النسخة الاحتياطية غير مدعوم".into()); }
+    if backup.memories.len() > 10000 { return Err("عدد الذكريات يتجاوز الحد المسموح".into()); }
+    if backup.memories.iter().any(|m| m.content.trim().is_empty() || m.content.chars().count() > 1000) {
+        return Err("تحتوي النسخة على ذاكرة فارغة أو أطول من 1000 حرف".into());
+    }
+    let mut conn = db(&app)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    if replace_existing { tx.execute("DELETE FROM memories", []).map_err(|e| e.to_string())?; }
+    for memory in &backup.memories {
+        tx.execute("INSERT INTO memories(content,source,created_at) VALUES(?1,?2,?3)",
+            params![memory.content.trim(), memory.source.chars().take(40).collect::<String>(), memory.created_at.chars().take(40).collect::<String>()])
+            .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    rebuild_memory_index(&conn)?;
+    Ok(backup.memories.len())
+}
+
+#[tauri::command]
+fn search_memories(app: AppHandle, query: String, limit: Option<usize>) -> Result<Vec<String>, String> {
+    let conn = db(&app)?;
+    search_memories_conn(&conn, &query, limit.unwrap_or(8).clamp(1, 30))
+}
+
 #[tauri::command]
 fn list_memories(app: AppHandle) -> Result<Vec<MemoryItem>, String> {
     let conn=db(&app)?;
@@ -667,6 +744,30 @@ fn delete_scheduled_task(app: AppHandle, id: i64) -> Result<(),String> {
     Ok(())
 }
 
+
+#[tauri::command]
+fn record_activity(app: AppHandle, title: String, status: String, detail: Option<String>) -> Result<(), String> {
+    let title = title.trim();
+    let status = status.trim();
+    if title.is_empty() || title.chars().count() > 120 || status.is_empty() || status.chars().count() > 40 {
+        return Err("بيانات النشاط غير صالحة".into());
+    }
+    let detail = detail.unwrap_or_default();
+    db(&app)?.execute("INSERT INTO activity_events(title,status,detail) VALUES(?1,?2,?3)",
+        params![title,status,detail.chars().take(2000).collect::<String>()]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn list_activity(app: AppHandle, limit: Option<usize>) -> Result<Vec<ActivityEvent>, String> {
+    let conn = db(&app)?;
+    let mut stmt = conn.prepare("SELECT id,title,status,detail,created_at FROM activity_events ORDER BY id DESC LIMIT ?1").map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([limit.unwrap_or(100).clamp(1,500) as i64], |r| Ok(ActivityEvent {
+        id:r.get(0)?, title:r.get(1)?, status:r.get(2)?, detail:r.get(3)?, created_at:r.get(4)?
+    })).map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn save_feedback(app: AppHandle, feedback: FeedbackInput) -> Result<(), String> {
     let conn=db(&app)?;
@@ -710,12 +811,61 @@ async fn check_updates() -> Result<serde_json::Value, String> {
     }))
 }
 
+
+#[cfg(target_os = "windows")]
+fn dispatch_scheduled_tasks() -> Result<usize, String> {
+    let appdata = std::env::var_os("APPDATA").ok_or("APPDATA is unavailable")?;
+    let db_path = PathBuf::from(appdata).join("ai.abanoubai.companion").join("abanoubai-local.sqlite3");
+    if !db_path.exists() { return Ok(0); }
+    let mut conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let due = {
+        let mut stmt = tx.prepare("SELECT id,title,repeat_seconds FROM scheduled_tasks WHERE enabled=1 AND due_at<=?1 ORDER BY due_at").map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([now], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
+    };
+    for (id, title, repeat) in &due {
+        tx.execute("INSERT INTO task_notifications(task_id,title,fired_at) VALUES(?1,?2,?3)", params![id,title,now]).map_err(|e| e.to_string())?;
+        tx.execute("INSERT INTO activity_events(title,status,detail) VALUES(?1,?2,?3)", params!["تنبيه مجدول","مجدولة",title]).map_err(|e| e.to_string())?;
+        if *repeat > 0 {
+            tx.execute("UPDATE scheduled_tasks SET due_at=?1,last_fired=?2 WHERE id=?3", params![now + *repeat, now, id]).map_err(|e| e.to_string())?;
+        } else {
+            tx.execute("UPDATE scheduled_tasks SET enabled=0,last_fired=?1 WHERE id=?2", params![now,id]).map_err(|e| e.to_string())?;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(due.len())
+}
+
+#[cfg(target_os = "windows")]
+fn install_windows_scheduler(app: &AppHandle) -> Result<(), String> {
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+    let task_command = format!("\"{}\" --dispatch-scheduled-tasks", executable.display());
+    let output = Command::new("schtasks")
+        .args(["/Create", "/SC", "MINUTE", "/MO", "1", "/TN", "AbanoubAI-LocalScheduler", "/TR", &task_command, "/F", "/RL", "LIMITED"])
+        .output().map_err(|e| format!("تعذر إعداد مجدول Windows: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("فشل إعداد مجدول Windows: {}", String::from_utf8_lossy(&output.stderr)));
+    }
+    let _ = app.emit("activity-event", serde_json::json!({"title":"Windows Task Scheduler","status":"ready","detail":"تم تسجيل مهمة محلية تعمل كل دقيقة حتى عند إغلاق الواجهة."}));
+    Ok(())
+}
+
 fn main() {
+    #[cfg(target_os = "windows")]
+    if std::env::args().any(|arg| arg == "--dispatch-scheduled-tasks") {
+        if let Err(error) = dispatch_scheduled_tasks() { eprintln!("Scheduled task dispatch failed: {error}"); std::process::exit(1); }
+        return;
+    }
     tauri::Builder::default()
         .setup(|app| {
             let handle=app.handle().clone();
             if let Err(error)=seed_offline_assets(&handle) { eprintln!("Offline asset staging warning: {error}"); }
-            std::thread::spawn(move || loop {
+            if let Err(error)=db(&handle) { eprintln!("Local database initialization failed: {error}"); }
+            #[cfg(target_os = "windows")]
+            if let Err(error)=install_windows_scheduler(&handle) { eprintln!("Windows scheduler registration warning: {error}"); }
+            if !cfg!(target_os = "windows") { std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(5));
                 let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_secs() as i64).unwrap_or(0);
                 if let Ok(conn)=db(&handle) {
@@ -729,11 +879,11 @@ fn main() {
                         if repeat>0 { let _=conn.execute("UPDATE scheduled_tasks SET due_at=?1,last_fired=?2 WHERE id=?3",params![now+repeat,now,id]); } else { let _=conn.execute("UPDATE scheduled_tasks SET enabled=0,last_fired=?1 WHERE id=?2",params![now,id]); }
                     }
                 }
-            });
+            }); }
             Ok(())
         })
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates])
+        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,search_memories,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,record_activity,list_activity,save_feedback,get_local_status,stop_local_model,check_updates])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
