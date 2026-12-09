@@ -102,11 +102,11 @@ jobs:
           & desktop-app/binaries/ffmpeg.exe -version | Select-Object -First 1
           if ($LASTEXITCODE -ne 0) { throw 'FFmpeg runtime smoke test failed' }
           Add-Type -AssemblyName System.Drawing
-          $bitmap = New-Object System.Drawing.Bitmap 1000,180
+          $bitmap = [System.Drawing.Bitmap]::new(1000,180)
           $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
           $graphics.Clear([System.Drawing.Color]::White)
-          $font = New-Object System.Drawing.Font('Arial',42)
-          $graphics.DrawString('ABANOUBAI OCR TEST',[System.Drawing.Font], [System.Drawing.Brushes]::Black, 20, 45)
+          $font = [System.Drawing.Font]::new('Arial',42)
+          $graphics.DrawString('ABANOUBAI OCR TEST',$font,[System.Drawing.Brushes]::Black,20,45)
           $bitmap.Save('build/ocr-smoke.png',[System.Drawing.Imaging.ImageFormat]::Png)
           $graphics.Dispose(); $bitmap.Dispose(); $font.Dispose()
           $ocr = & $tess 'build/ocr-smoke.png' stdout -l eng --psm 6
