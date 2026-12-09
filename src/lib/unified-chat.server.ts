@@ -143,8 +143,8 @@ export async function runUnifiedChat(message: string, attachments: ChatAttachmen
   const result = await orchestrate(message, roster, {
     progress,
     plan: async (request, team) => {
-      const compactRoster = team.map((expert, index) => `${index}|${expert.department.slice(0, 18)}|${expert.job_title.slice(0, 24)}`).join("\n");
-      const output = await modelText('أنت المنسق. اختر صفرًا إلى ثلاثة أرقام فهرس من القائمة فقط حسب الاختصاص. أخرج JSON فقط: {"experts":[0,1],"review":false}. لا تختر رقمًا غير موجود. اجعل review=true عند وجود تعارض أو حاجة لتدقيق.', `الطلب: ${request.slice(0, 3500)}\nقائمة الخبراء (رقم|قسم|مهمة):\n${compactRoster}\nالمرفقات: ${attachments.map((a) => a.name).join("، ")}`, parts, context);
+      const compactRoster = team.map((expert, index) => `${index}|${expert.department.slice(0, 12)}|${expert.job_title.slice(0, 18)}`).join("\n");
+      const output = await modelText('أنت المنسق. اختر صفرًا إلى ثلاثة أرقام فهرس من القائمة فقط حسب الاختصاص. أخرج JSON فقط: {"experts":[0,1],"review":false}. لا تختر رقمًا غير موجود. اجعل review=true عند وجود تعارض أو حاجة لتدقيق.', `الطلب: ${request.slice(0, 2500)}\nقائمة الخبراء (رقم|قسم|مهمة):\n${compactRoster}\nالمرفقات: ${attachments.map((a) => a.name).join("، ")}`, parts, context);
       const plan = JSON.parse(output.replace(/^\`\`\`(?:json)?\s*/i, "").replace(/\s*\`\`\`$/, "")) as { experts?: unknown[]; review?: boolean };
       const experts = (plan.experts ?? []).map((value) => typeof value === "number" && Number.isInteger(value) ? team[value]?.id : undefined).filter((id): id is string => Boolean(id));
       return { experts, review: plan.review === true };
