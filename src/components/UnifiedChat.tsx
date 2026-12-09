@@ -71,7 +71,7 @@ export function UnifiedChat() {
     setUploading(true); setNotice("");
     try {
       for (const file of Array.from(files)) {
-        if (file.size > 50 * 1024 * 1024) { setNotice(`الملف ${file.name} أكبر من 50 ميجابايت.`); continue; }
+        if (file.size > 20 * 1024 * 1024) { setNotice(`الملف ${file.name} أكبر من 20 ميجابايت.`); continue; }
         const mime = file.type || "application/octet-stream";
         const supported = mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/") || mime === "application/pdf" || mime.startsWith("text/");
         if (!supported) { setNotice(`نوع الملف غير مدعوم: ${file.name}`); continue; }
