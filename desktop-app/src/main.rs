@@ -833,7 +833,7 @@ fn main() {
             if let Err(error)=db(&handle) { eprintln!("Local database initialization failed: {error}"); }
             #[cfg(target_os = "windows")]
             if let Err(error)=install_windows_scheduler(&handle) { eprintln!("Windows scheduler registration warning: {error}"); }
-            std::thread::spawn(move || loop {
+            if !cfg!(target_os = "windows") { std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(5));
                 let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_secs() as i64).unwrap_or(0);
                 if let Ok(conn)=db(&handle) {
@@ -847,7 +847,7 @@ fn main() {
                         if repeat>0 { let _=conn.execute("UPDATE scheduled_tasks SET due_at=?1,last_fired=?2 WHERE id=?3",params![now+repeat,now,id]); } else { let _=conn.execute("UPDATE scheduled_tasks SET enabled=0,last_fired=?1 WHERE id=?2",params![now,id]); }
                     }
                 }
-            });
+            }); }
             Ok(())
         })
         .manage(RuntimeState::default())
