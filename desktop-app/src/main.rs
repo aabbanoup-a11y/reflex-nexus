@@ -10,6 +10,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::Mutex,
     time::Duration,
+    io::Read,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::{io::AsyncWriteExt, time::sleep};
@@ -111,7 +112,7 @@ fn db(app: &AppHandle) -> Result<Connection, String> {
          );
          CREATE TABLE IF NOT EXISTS model_registry(
            id TEXT PRIMARY KEY, file_name TEXT NOT NULL, bytes INTEGER NOT NULL, sha256 TEXT,
-           installed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+           revision TEXT NOT NULL DEFAULT '', installed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
          );
          CREATE TABLE IF NOT EXISTS sync_outbox(
            id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,
@@ -165,10 +166,20 @@ async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
         let _ = tokio::fs::remove_file(&temp).await;
         return Err(format!("الملف غير مكتمل: {received} من {} بايت", model.bytes));
     }
+    if final_path.exists() { tokio::fs::remove_file(&final_path).await.map_err(|e| e.to_string())?; }
     tokio::fs::rename(&temp, &final_path).await.map_err(|e| e.to_string())?;
+    let mut source = fs::File::open(&final_path).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 1024 * 1024];
+    loop {
+        let n = source.read(&mut buffer).map_err(|e| e.to_string())?;
+        if n == 0 { break; }
+        hasher.update(&buffer[..n]);
+    }
+    let digest = hex::encode(hasher.finalize());
     let mut conn = db(&app)?;
-    conn.execute("INSERT OR REPLACE INTO model_registry(id,file_name,bytes,sha256) VALUES(?1,?2,?3,NULL)",
-        params![model.id, model.filename, model.bytes]).map_err(|e| e.to_string())?;
+    conn.execute("INSERT OR REPLACE INTO model_registry(id,file_name,bytes,sha256,revision) VALUES(?1,?2,?3,?4,?5)",
+        params![model.id, model.filename, model.bytes, digest, model.revision]).map_err(|e| e.to_string())?;
     Ok(())
 }
 
