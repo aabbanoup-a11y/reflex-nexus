@@ -43,7 +43,7 @@ android {
             resValue("string", "app_label", "AbanoubAI Companion")
         }
     }
-    buildFeatures { buildConfig = true }
+    buildFeatures { buildConfig = true; compose = true }
 }
 
 kotlin { jvmToolchain(17) }
