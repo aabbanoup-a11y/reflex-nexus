@@ -11,7 +11,7 @@ export const requireCloudAuth = createMiddleware({ type: "function" }).server(as
   const token = authorization.slice(7);
   const url = process.env["SUPABASE_URL"];
   const key = process.env["SUPABASE_PUBLISHABLE_KEY"];
-  if (!url || !key) throw new Error("Lovable Cloud connection is not configured");
+  if (!url || !key) throw new Error("Supabase server environment is not configured");
 
   const userClient = createClient<Database>(url, key, {
     global: {
