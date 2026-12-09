@@ -829,7 +829,7 @@ fn dispatch_scheduled_tasks() -> Result<usize, String> {
         tx.execute("INSERT INTO task_notifications(task_id,title,fired_at) VALUES(?1,?2,?3)", params![id,title,now]).map_err(|e| e.to_string())?;
         tx.execute("INSERT INTO activity_events(title,status,detail) VALUES(?1,?2,?3)", params!["تنبيه مجدول","مجدولة",title]).map_err(|e| e.to_string())?;
         if *repeat > 0 {
-            tx.execute("UPDATE scheduled_tasks SET due_at=?1,last_fired=?2 WHERE id=?3", params![now + repeat, now, id]).map_err(|e| e.to_string())?;
+            tx.execute("UPDATE scheduled_tasks SET due_at=?1,last_fired=?2 WHERE id=?3", params![now + *repeat, now, id]).map_err(|e| e.to_string())?;
         } else {
             tx.execute("UPDATE scheduled_tasks SET enabled=0,last_fired=?1 WHERE id=?2", params![now,id]).map_err(|e| e.to_string())?;
         }
