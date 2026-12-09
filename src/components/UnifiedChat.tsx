@@ -77,9 +77,18 @@ export function UnifiedChat() {
     setOptimistic((current) => [...current, entry]); return entry;
   };
   async function send() {
-    const message = input.trim(); if (!message || busy || !user) return;
-    setInput(""); setNotice(""); setBusy("حفظ الرسالة وبدء التنسيق");
-    const request = push("me", message);
+    const message = input.trim();
+    if ((!message && files.length === 0) || busy || !user) return;
+    if (!online && files.length) { setNotice("إرسال المرفقات يحتاج اتصالًا بالإنترنت."); return; }
+    const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+    if (totalBytes > 20 * 1024 * 1024) { setNotice("إجمالي المرفقات يتجاوز 20 ميجابايت في الرسالة الواحدة."); return; }
+    const pendingFiles = files;
+    setFiles([]);
+    setInput("");
+    setNotice("");
+    setBusy(pendingFiles.length ? "رفع المرفقات وحفظ الرسالة" : "حفظ الرسالة وبدء التنسيق");
+    const displayMessage = [message, ...pendingFiles.map((file) => `📎 ${file.name}`)].filter(Boolean).join("\\n");
+    const request = push("me", displayMessage);
     let usedLocalFallback = false;
     try {
       if (!online) {
@@ -88,24 +97,47 @@ export function UnifiedChat() {
         const cached = [...entries, request, reply].slice(-100);
         setLocalEntries(cached);
         localStorage.setItem(`abanoubai-chat:${user.id}`, JSON.stringify(cached));
-        setNotice("رد محلي؛ لم تُنفذ أدوات سحابية. ستظل هذه الرسائل على هذا الجهاز حتى عودة الاتصال.");
+        setNotice("رد محلي؛ لم تُنفذ أدوات سحابية. الرسائل محفوظة على هذا الجهاز.");
         return;
       }
       const { data } = await supabase.auth.getSession();
       if (!data.session) throw new Error("انتهت جلسة الحساب؛ سجّل الدخول مجددًا.");
-      const response = await fetch("/api/public/unified-chat", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session.access_token}` }, body: JSON.stringify({ id: request.id, message }) });
+      const uploaded: { path: string; mime: string; name: string }[] = [];
+      for (const file of pendingFiles) {
+        const mime = file.type || "application/octet-stream";
+        const supported = (mime.startsWith("image/") && ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(mime))
+          || ["text/plain", "text/markdown", "text/csv", "application/json"].includes(mime)
+          || /\\.(txt|md|csv|json)$/i.test(file.name);
+        if (!supported) throw new Error(`نوع الملف ${file.name} غير مدعوم حاليًا. استخدم صورة أو TXT أو MD أو CSV أو JSON.`);
+        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100) || "attachment";
+        const path = `u/${user.id}/${crypto.randomUUID()}-${safeName}`;
+        const { error: uploadError } = await supabase.storage.from("chat-uploads").upload(path, file, { contentType: mime, upsert: false });
+        if (uploadError) throw new Error(`تعذر رفع ${file.name}: ${uploadError.message}`);
+        uploaded.push({ path, mime, name: file.name });
+      }
+      const response = await fetch("/api/public/unified-chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session.access_token}` },
+        body: JSON.stringify({ id: request.id, message, attachments: uploaded }),
+      });
       if (!response.ok || !response.body) {
         const result = await response.json().catch(() => ({})) as { error?: string };
         throw new Error(result.error || `تعذر الرد (${response.status})`);
       }
       if (!response.headers.get("content-type")?.includes("text/event-stream")) throw new Error("هذا الطلب مسجل بالفعل؛ حدّث المحادثة لاسترجاع نتيجته.");
-      const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = ""; let terminal = false;
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let terminal = false;
       while (true) {
-        const { done, value } = await reader.read(); if (done) break;
+        const { done, value } = await reader.read();
+        if (done) break;
         buffer += decoder.decode(value, { stream: true });
-        const frames = buffer.split("\n\n"); buffer = frames.pop() ?? "";
+        const frames = buffer.split("\\n\\n");
+        buffer = frames.pop() ?? "";
         for (const frame of frames) {
-          const line = frame.split("\n").find((item) => item.startsWith("data: ")); if (!line) continue;
+          const line = frame.split("\\n").find((item) => item.startsWith("data: "));
+          if (!line) continue;
           const event = streamEvent.parse(JSON.parse(line.slice(6)));
           if (event.type === "progress") setBusy(event.stage ?? "التنسيق");
           else if (event.type === "error") { terminal = true; throw new Error(event.text ?? "تعذر الرد"); }
@@ -118,7 +150,7 @@ export function UnifiedChat() {
       if (!terminal) throw new Error("انقطع الاتصال قبل وصول النتيجة؛ لا يعاد تنفيذ الطلب تلقائيًا.");
     } catch (error) {
       const cloudError = error instanceof Error ? error.message : "تعذر إكمال الرد السحابي";
-      if (online) {
+      if (online && pendingFiles.length === 0) {
         try {
           setBusy("تعذر النموذج السحابي؛ أجرب النماذج المحلية");
           const answer = await runLocalModels([...entries, request], setBusy);
@@ -127,16 +159,18 @@ export function UnifiedChat() {
           setLocalEntries(cached);
           localStorage.setItem(`abanoubai-chat:${user.id}`, JSON.stringify(cached));
           usedLocalFallback = true;
-          setNotice("تعذر الاتصال بالنماذج السحابية؛ تم التحويل تلقائيًا إلى نموذج محلي. لم تُنفذ أدوات سحابية.");
+          setNotice("تعذر الاتصال بالنماذج السحابية؛ تم التحويل إلى نموذج محلي. لم تُنفذ أدوات سحابية.");
         } catch (localError) {
           const localMessage = localError instanceof Error ? localError.message : "تعذر تشغيل النماذج المحلية";
           setNotice(`السحابي: ${cloudError} — المحلي: ${localMessage}`);
         }
       } else {
         setNotice(cloudError);
+        setFiles((current) => [...pendingFiles, ...current]);
       }
     } finally {
-      setBusy(""); await queryClient.invalidateQueries({ queryKey: ["unified-chat", user.id] });
+      setBusy("");
+      await queryClient.invalidateQueries({ queryKey: ["unified-chat", user.id] });
       if (online && !usedLocalFallback) setOptimistic([]);
     }
   }
