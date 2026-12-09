@@ -4,7 +4,7 @@ import { executeCapabilityText, parseCapabilityCalls } from "@/core/capability-e
 import type { RequestAuth } from "./request-auth.server";
 import { loadConsentedMemoryContext } from "./memory.functions";
 
-type Progress = (stage: string) => void;
+type Progress = (stage: string) => void;\ntype ChatAttachment = { path: string; mime: string; name: string };\ntype ImageAttachment = { name: string; mime: string; dataUrl: string };\nconst MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;\nconst IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);\nconst TEXT_MIMES = new Set(["text/plain", "text/markdown", "text/csv", "application/json"]);\nfunction toDataUrl(mime: string, bytes: Uint8Array) { let binary = ""; for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return `data:${mime};base64,${btoa(binary)}`; }
 export function diagnostic(error: unknown) {
   return error instanceof Error ? error.message.slice(0, 400) : "تعذر إكمال الرد؛ لم يُعلن نجاح المهمة.";
 }
@@ -13,7 +13,7 @@ export async function runUnifiedChat(message: string, context: RequestAuth, prog
   await import("./capability-runtime.server");
   const callModel = async (instructions: string, input: string) => {
     const { data, error } = await context.supabase.functions.invoke("reflex-nexus-chat", {
-      body: { message: input, system: instructions },
+      body: { message: input, system: instructions, attachments: imageAttachments },
     });
     if (error) throw new Error(`تعذر الاتصال بمحرك النماذج السحابي: ${error.message}`);
     const answer = typeof data?.answer === "string" ? data.answer.trim() : "";
@@ -44,7 +44,7 @@ export async function runUnifiedChat(message: string, context: RequestAuth, prog
     },
     ask: (expert) => callModel(`${noTools}\nتخصصك: ${expert.department} / ${expert.job_title}. النموذج المستخدم منسق موحد؛ لا تدّع استخدام نموذج الموظف غير المتحقق منه.`, shared),
     review: (_request, responses) => callModel(`${noTools} راجع الآراء التالية وحدد التعارض الحقيقي وحله بالدليل أو صرّح بعدم اليقين.`, `${shared}\n${responses.join("\n\n")}`),
-    synthesize: (_request, responses, errors) => callModel(`أنت AbanoubAI. اعرض جوابًا عربيًا موحدًا، أزل التكرار وعالج التعارضات، لا تعرض قائمة الموظفين. لا تدّع تنفيذ أي أداة قبل نتيجتها. اطلب الأدوات بصيغة [[CAPABILITY:tool.id|{"key":"value"}]] في سطر مستقل. الحساسة تحتاج موافقة المستخدم وليس موافقة النموذج. الأدوات المتاحة فعليًا: ${JSON.stringify(discoverCapabilities())}`, `${shared}\nآراء داخلية:\n${responses.join("\n\n")}\nالقيود: ${errors.join("؛ ")}`),
+    synthesize: (_request, responses, errors) => callModel(`أنت AbanoubAI. اعرض جوابًا عربيًا موحدًا, أزل التكرار وعالج التعارضات، لا تعرض قائمة الموظفين. لا تدّع تنفيذ أي أداة قبل نتيجتها. اطلب الأدوات بصيغة [[CAPABILITY:tool.id|{"key":"value"}]] في سطر مستقل. الحساسة تحتاج موافقة المستخدم وليس موافقة النموذج. الأدوات المتاحة فعليًا: ${JSON.stringify(discoverCapabilities())}`, `${shared}\nآراء داخلية:\n${responses.join("\n\n")}\nالقيود: ${errors.join("؛ ")}`),
   });
   progress("التحقق من الأدوات والنتيجة");
   const calls = parseCapabilityCalls(result.text);
