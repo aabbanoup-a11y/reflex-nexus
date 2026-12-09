@@ -106,7 +106,9 @@ export function UnifiedChat() {
       if (!data.session) throw new Error("انتهت جلسة الحساب؛ سجّل الدخول مجددًا.");
       const uploaded: { path: string; mime: string; name: string }[] = [];
       for (const file of pendingFiles) {
-        const mime = file.type || "application/octet-stream";
+        const extension = file.name.toLowerCase().split(".").pop() ?? "";
+        const fallbackMime: Record<string, string> = { txt: "text/plain", md: "text/markdown", csv: "text/csv", json: "application/json" };
+        const mime = file.type || fallbackMime[extension] || "application/octet-stream";
         const supported = (mime.startsWith("image/") && ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(mime))
           || ["text/plain", "text/markdown", "text/csv", "application/json"].includes(mime)
           || /\.(txt|md|csv|json)$/i.test(file.name);
