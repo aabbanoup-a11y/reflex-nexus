@@ -24,7 +24,7 @@ export function diagnostic(error: unknown) {
 export async function runUnifiedChat(message: string, context: RequestAuth, progress: Progress) {
   await import("./capability-runtime.server");
   const [employees, history, memory] = await Promise.all([
-    context.supabase.from("employees").select("id,department,job_title,ai_model").eq("status", "active").order("code").limit(200),
+    context.supabase.from("employees").select("id,department_name,role_description,primary_model").eq("lifecycle_status", "ACTIVE").order("code").limit(200),
     context.supabase.from("network_messages").select("who,content").eq("user_id", context.userId).order("created_at", { ascending: false }).limit(24),
     loadConsentedMemoryContext(context.supabase, context.userId),
   ]);
