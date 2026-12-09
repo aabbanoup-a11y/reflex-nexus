@@ -79,7 +79,7 @@ jobs:
         run: |
           chmod +x ./gradlew
           for attempt in 1 2 3; do
-            if ./gradlew --no-daemon --stacktrace --max-workers=2 assembleDebug; then
+            if ./gradlew --no-daemon --stacktrace --max-workers=2 testDebugUnitTest assembleDebug; then
               exit 0
             fi
             if [ "$attempt" -lt 3 ]; then
