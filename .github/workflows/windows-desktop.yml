@@ -4,13 +4,13 @@ on:
     branches: [fix/unified-chat-roster-schema-20261209]
     paths:
       - "desktop-app/**"
-      - "third_party/llama.cpp/**"
+      - "android-companion/third_party/llama.cpp/**"
       - ".github/workflows/windows-desktop.yml"
   pull_request:
     branches: [main]
     paths:
       - "desktop-app/**"
-      - "third_party/llama.cpp/**"
+      - "android-companion/third_party/llama.cpp/**"
       - ".github/workflows/windows-desktop.yml"
   workflow_dispatch:
 
@@ -36,7 +36,7 @@ jobs:
           arch: x64
       - name: Configure llama.cpp CPU runtime
         run: >
-          cmake -S third_party/llama.cpp -B build/llama -A x64
+          cmake -S android-companion/third_party/llama.cpp -B build/llama -A x64
           -DGGML_NATIVE=OFF
           -DGGML_OPENMP=OFF
           -DGGML_CUDA=OFF
