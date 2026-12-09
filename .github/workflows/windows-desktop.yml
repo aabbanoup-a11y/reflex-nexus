@@ -109,6 +109,28 @@ jobs:
           } finally {
             foreach ($server in $servers) { if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force } }
           }
+      - name: Long-chat and failover runtime smoke tests
+        shell: pwsh
+        run: |
+          $models = @(@{id='qwen';port=39281},@{id='llama';port=39282})
+          foreach ($model in $models) {
+            $history = [System.Collections.Generic.List[object]]::new()
+            $history.Add(@{role='system';content='Reply briefly in Arabic and retain context.'})
+            for ($turn=1; $turn -le 12; $turn++) {
+              $history.Add(@{role='user';content="الجولة $turn، اكتب تم ورقم الجولة."})
+              $body = @{model='local-model';messages=$history;temperature=0;max_tokens=32} | ConvertTo-Json -Depth 8
+              $result = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$($model.port)/v1/chat/completions" -ContentType 'application/json' -Body $body -TimeoutSec 180
+              if ([string]::IsNullOrWhiteSpace($result.choices[0].message.content)) { throw "Empty reply from $($model.id) at turn $turn" }
+              $history.Add(@{role='assistant';content=$result.choices[0].message.content})
+            }
+            Write-Host "PASS sustained 12-turn chat: $($model.id)"
+          }
+          # Stop one engine and confirm its peer still generates a reply.
+          $first = Get-Process llama-server | Select-Object -First 1
+          if ($first) { Stop-Process -Id $first.Id -Force; Start-Sleep -Seconds 2 }
+          $fallback = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:39282/v1/chat/completions' -ContentType 'application/json' -Body '{"model":"local-model","messages":[{"role":"user","content":"اكتب مستمر فقط."}],"max_tokens":24}' -TimeoutSec 180
+          if ([string]::IsNullOrWhiteSpace($fallback.choices[0].message.content)) { throw 'Peer failover smoke test failed' }
+          Write-Host 'PASS surviving local model after peer shutdown'
       - name: Build frontend
         working-directory: desktop-app
         run: npm run build --prefix ui
