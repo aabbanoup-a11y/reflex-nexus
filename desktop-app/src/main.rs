@@ -422,7 +422,7 @@ async fn extract_attachment(app: AppHandle, filename: String, encoded: String) -
         tokio::fs::write(&image_path,&bytes).await.map_err(|e|e.to_string())?;
         let image2=image_path.clone(); let root2=root.clone();
         let output=tokio::task::spawn_blocking(move || {
-            let result=Command::new(exe).arg(&image2).arg("stdout").arg("-l").arg("ara+eng").arg("--psm").arg("3").env("TESSDATA_PREFIX",&root2).output().map_err(|e|format!("تعذر تشغيل OCR المحلي: {e}"))?;
+            let result=Command::new(exe).arg(&image2).arg("stdout").arg("-l").arg("ara+eng").arg("--psm").arg("3").env("TESSDATA_PREFIX",root2.join("tessdata")).output().map_err(|e|format!("تعذر تشغيل OCR المحلي: {e}"))?;
             let _=fs::remove_file(&image2);
             if !result.status.success() { return Err(format!("فشل OCR: {}",String::from_utf8_lossy(&result.stderr).chars().take(300).collect::<String>())); }
             Ok(String::from_utf8_lossy(&result.stdout).trim().to_string())
