@@ -18,3 +18,56 @@ $("send").onclick=send;$("prompt").addEventListener("keydown",e=>{if(e.key==="En
 $("choose-model").onclick=()=>{$("models-panel").hidden=false;loadModels();};$("models-nav").onclick=()=>{$("models-panel").hidden=false;loadModels();};$("close-panel").onclick=()=>$("models-panel").hidden=true;
 if(window.speechSynthesis){loadVoices();window.speechSynthesis.onvoiceschanged=loadVoices;}
 invoke("get_local_status").then(s=>$("runtime-status").textContent="قاعدة SQLite جاهزة · ذكريات: "+s.memories+" · نماذج مثبتة: "+s.installed_models+"/2 · نشطة: "+(s.active_models||[]).length+"/2").catch(e=>$("runtime-status").textContent=String(e));
+
+
+function closePanels(){["models-panel","tasks-panel","memory-panel"].forEach(id=>$(id).hidden=true);}
+async function loadMemories(){
+ const host=$("memory-list");host.textContent="جارٍ تحميل الذكريات...";
+ try{
+  const items=await invoke("list_memories");host.innerHTML="";
+  if(!items.length){host.textContent="لا توجد ذكريات محفوظة بعد.";return;}
+  for(const m of items){
+   const card=document.createElement("article");card.className="memory-item";
+   const body=document.createElement("p");body.textContent=m.content;
+   const meta=document.createElement("small");meta.textContent=(m.source==="auto-model"?"اقتراح تلقائي":"ذاكرة محلية")+" · "+m.created_at;
+   const edit=document.createElement("button");edit.textContent="تعديل";edit.onclick=async()=>{const next=prompt("عدّل نص الذاكرة:",m.content);if(next===null)return;try{await invoke("update_memory",{id:m.id,content:next});await loadMemories();}catch(e){alert(String(e));}};
+   const del=document.createElement("button");del.textContent="حذف";del.onclick=async()=>{if(!confirm("حذف هذه الذاكرة نهائيًا من هذا الجهاز؟"))return;try{await invoke("delete_memory",{id:m.id});await loadMemories();}catch(e){alert(String(e));}};
+   card.append(body,meta,edit,del);host.append(card);
+  }
+ }catch(e){host.textContent="تعذر تحميل الذاكرة: "+String(e);}
+}
+function taskInput(title,due,repeat,enabled=true){return {title,due_at:due,repeat_seconds:repeat,enabled};}
+async function loadTasks(){
+ const host=$("task-list");host.textContent="جارٍ تحميل التذكيرات...";
+ try{
+  const tasks=await invoke("list_scheduled_tasks");host.innerHTML="";
+  if(!tasks.length){host.textContent="لا توجد تذكيرات مجدولة.";return;}
+  for(const t of tasks){
+   const card=document.createElement("article");card.className="memory-item";
+   const title=document.createElement("b");title.textContent=t.title;
+   const when=document.createElement("p");when.textContent=new Date(t.due_at*1000).toLocaleString()+" · "+(t.repeat_seconds?("يتكرر كل "+Math.round(t.repeat_seconds/3600)+" ساعة تقريبًا"):"مرة واحدة");
+   const state=document.createElement("small");state.textContent=t.enabled?"نشط":"متوقف/منفذ";
+   const toggle=document.createElement("button");toggle.textContent=t.enabled?"إيقاف مؤقت":"تفعيل";
+   toggle.onclick=async()=>{try{await invoke("update_scheduled_task",{id:t.id,task:taskInput(t.title,t.due_at,t.repeat_seconds,!t.enabled)});await loadTasks();}catch(e){alert(String(e));}};
+   const edit=document.createElement("button");edit.textContent="تعديل";edit.onclick=async()=>{const nextTitle=prompt("عنوان التذكير:",t.title);if(nextTitle===null)return;const date=new Date(t.due_at*1000);const local=new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);const nextDate=prompt("موعد التنفيذ (YYYY-MM-DDTHH:mm):",local);if(nextDate===null)return;const ts=Date.parse(nextDate);if(!Number.isFinite(ts)){alert("صيغة التاريخ غير صحيحة");return;}try{await invoke("update_scheduled_task",{id:t.id,task:taskInput(nextTitle,Math.floor(ts/1000),t.repeat_seconds,t.enabled)});await loadTasks();}catch(e){alert(String(e));}};
+   const del=document.createElement("button");del.textContent="حذف";del.onclick=async()=>{if(!confirm("حذف هذا التذكير؟"))return;try{await invoke("delete_scheduled_task",{id:t.id});await loadTasks();}catch(e){alert(String(e));}};
+   card.append(title,when,state,toggle,edit,del);host.append(card);
+  }
+ }catch(e){host.textContent="تعذر تحميل التذكيرات: "+String(e);}
+}
+$("tasks-nav").onclick=()=>{closePanels();$("tasks-panel").hidden=false;loadTasks();};
+$("memory-nav").onclick=()=>{closePanels();$("memory-panel").hidden=false;loadMemories();};
+$("models-nav").onclick=()=>{closePanels();$("models-panel").hidden=false;loadModels();};
+$("choose-model").onclick=()=>{closePanels();$("models-panel").hidden=false;loadModels();};
+$("close-panel").onclick=()=>$("models-panel").hidden=true;
+$("close-tasks").onclick=()=>$("tasks-panel").hidden=true;
+$("close-memory").onclick=()=>$("memory-panel").hidden=true;
+$("task-create").onclick=async()=>{
+ const title=$("task-title").value.trim(), date=$("task-due").value, repeat=Number($("task-repeat").value);
+ if(!title||!date){$("runtime-status").textContent="أدخل عنوان التذكير وموعده.";return;}
+ const ts=Date.parse(date);if(!Number.isFinite(ts)||ts<=Date.now()){ $("runtime-status").textContent="اختر موعدًا مستقبليًا.";return;}
+ const b=$("task-create");b.disabled=true;
+ try{await invoke("create_scheduled_task",{task:taskInput(title,Math.floor(ts/1000),repeat,true)});$("task-title").value="";$("task-due").value="";await loadTasks();$("runtime-status").textContent="تم حفظ التذكير محليًا.";}
+ catch(e){$("runtime-status").textContent=String(e);}finally{b.disabled=false;}
+};
+listen("scheduled-task-due",e=>{const p=e.payload;alert("حان موعد التذكير: "+p.title);$("runtime-status").textContent="تم تشغيل التذكير المحلي: "+p.title;});
