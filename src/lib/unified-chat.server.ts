@@ -150,14 +150,14 @@ export async function runUnifiedChat(message: string, attachments: ChatAttachmen
   const result = await orchestrate(message, roster, {
     progress,
     plan: async (request, team) => {
-      const compactRoster = team.map((expert, index) => `${index}|${expert.department.slice(0, 14)}|${expert.job_title.slice(0, 22)}`).join("\\n");
+      const compactRoster = team.map((expert, index) => `${index}|${expert.department.slice(0, 14)}|${expert.job_title.slice(0, 22)}`).join("\n");
       const participantLimit = Math.max(1, Math.min(3, independentModelCapacity, team.length));
       const rounds = routing === "complex" || routing === "code" || routing === "complex-code" ? 2 : 1;
       const reviewEnabled = participantLimit > 1;
       const plannerInstruction = `أنت منسق مؤقت. اختر من 1 إلى ${participantLimit} تخصصات من القائمة بحسب رسالة المستخدم. لا تتجاوز ${participantLimit}. هذه ملفات أدوار وليست تعيينات دائمة؛ لا تربط أي تخصص بنموذج بعينه. اختر review=${reviewEnabled}. أخرج JSON فقط بالشكل: {"experts":[0],"review":${reviewEnabled},"rounds":1}. لا تختر فهرسًا غير موجود.`;
       const output = await modelText(
         plannerInstruction,
-        `الطلب: ${request.slice(0, 2500)}\\nقائمة ملفات الأدوار (فهرس|قسم|وصف):\\n${compactRoster}\\nعدد جولات المناظرة: ${rounds}\\nالمرفقات: ${attachments.map((a) => a.name).join("، ")}`,
+        `الطلب: ${request.slice(0, 2500)}\nقائمة ملفات الأدوار (فهرس|قسم|وصف):\n${compactRoster}\nعدد جولات المناظرة: ${rounds}\nالمرفقات: ${attachments.map((a) => a.name).join("، ")}`,
         parts, context, routing, 0,
       );
       let plan: { experts?: unknown[] } = {};
