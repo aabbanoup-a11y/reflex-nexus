@@ -23,8 +23,12 @@ export function diagnostic(error: unknown) {
 
 export async function runUnifiedChat(message: string, context: RequestAuth, progress: Progress) {
   await import("./capability-runtime.server");
+  // The checked-in generated Database type is stale; the live employees table uses
+  // lifecycle_status/department_name/role_description/primary_model. Keep this
+  // isolated dynamic query until generated types are refreshed from the source DB.
+  const employeeQuery = (context.supabase as unknown as { from: (table: string) => any }).from("employees");
   const [employees, history, memory] = await Promise.all([
-    context.supabase.from("employees").select("id,department_name,role_description,primary_model").eq("lifecycle_status", "ACTIVE").order("code").limit(200),
+    employeeQuery.select("id,department_name,role_description,primary_model").eq("lifecycle_status", "ACTIVE").order("code").limit(200),
     context.supabase.from("network_messages").select("who,content").eq("user_id", context.userId).order("created_at", { ascending: false }).limit(24),
     loadConsentedMemoryContext(context.supabase, context.userId),
   ]);
