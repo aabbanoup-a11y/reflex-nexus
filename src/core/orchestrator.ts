@@ -28,7 +28,7 @@ export function deduplicateResponses(responses: string[]) {
 export async function orchestrate(request: string, roster: Expert[], deps: TeamDependencies): Promise<TeamResult> {
   deps.progress("تحديد التخصصات المناسبة");
   const errors: string[] = [];
-  let selection: z.infer<typeof TeamPlan> = { experts: [], review: false };
+  let selection: z.infer<typeof TeamPlan> = { experts: [], review: false, rounds: 1 };
   if (roster.length) {
     selection = TeamPlan.parse(await deps.plan(request, roster));
     if (selection.experts.some((id) => !roster.some((expert) => expert.id === id))) throw new Error("خطة الفريق تضمنت موظفًا غير موجود أو غير مصرح به");
