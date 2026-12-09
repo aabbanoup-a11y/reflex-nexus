@@ -88,4 +88,17 @@ $("task-create").onclick=async()=>{
  try{await invoke("create_scheduled_task",{task:taskInput(title,Math.floor(ts/1000),repeat,true)});$("task-title").value="";$("task-due").value="";await loadTasks();$("runtime-status").textContent="تم حفظ التذكير محليًا.";}
  catch(e){$("runtime-status").textContent=String(e);}finally{b.disabled=false;}
 };
-listen("scheduled-task-due",e=>{const p=e.payload;alert("حان موعد التذكير: "+p.title);$("runtime-status").textContent="تم تشغيل التذكير المحلي: "+p.title;});
+const shownTaskNotifications=new Set();
+async function showTaskNotification(p){
+ if(shownTaskNotifications.has(p.id))return;
+ shownTaskNotifications.add(p.id);
+ alert("حان موعد التذكير: "+p.title);
+ $("runtime-status").textContent="تم تشغيل التذكير المحلي: "+p.title;
+ try{await invoke("acknowledge_task_notification",{id:p.id});}catch(e){$("runtime-status").textContent="تعذر تأكيد قراءة التذكير: "+String(e);}
+}
+async function loadPendingTaskNotifications(){
+ try{const items=await invoke("list_pending_task_notifications");for(const item of items)await showTaskNotification(item);}
+ catch(e){$("runtime-status").textContent="تعذر تحميل التذكيرات الفائتة: "+String(e);}
+}
+listen("scheduled-task-due",e=>showTaskNotification(e.payload));
+loadPendingTaskNotifications();
