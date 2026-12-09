@@ -11,7 +11,7 @@ const reply = (status: number, body: unknown) =>
 const env = (name: string) => Deno.env.get(name)?.trim() ?? "";
 type Message = { role: "user" | "assistant"; content: string };
 
-async function cloudflareChat(model: string, messages: Message[], system: string) {
+type ImageAttachment = { name: string; mime: string; dataUrl: string };\nasync function cloudflareChat(model: string, messages: Message[], system: string, images: ImageAttachment[] = []) {
   const token = env("CLOUDFLARE_API_TOKEN");
   const account = env("CLOUDFLARE_ACCOUNT_ID");
   if (!token || !account) throw new Error("Cloudflare AI is not configured");
@@ -62,7 +62,7 @@ Deno.serve(async (req: Request) => {
 
   try {
     const raw = await req.text();
-    if (raw.length > 96_000) return reply(413, { error: "REQUEST_TOO_LARGE" });
+    if (raw.length > 24 * 1024 * 1024) return reply(413, { error: "REQUEST_TOO_LARGE" });
 
     const url = env("SUPABASE_URL");
     const apiKey = env("SUPABASE_ANON_KEY") || env("SUPABASE_PUBLISHABLE_KEY");
@@ -93,7 +93,7 @@ Deno.serve(async (req: Request) => {
           return content ? [{ role: entry.role, content }] : [];
         })
       : [];
-    const messages = [...history, { role: "user" as const, content: message }];
+    const messages = [...history, { role: "user" as const, content: message }];\n    const attachments: ImageAttachment[] = Array.isArray(body.attachments) ? body.attachments.flatMap((item) => {\n      if (!item || typeof item !== "object") return [];\n      const file = item as Record<string, unknown>;\n      if (typeof file.name !== "string" || typeof file.mime !== "string" || typeof file.dataUrl !== "string") return [];\n      if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.mime) || !file.dataUrl.startsWith(`data:${file.mime};base64,`) || file.dataUrl.length > 8_000_000) return [];\n      return [{ name: file.name.slice(0, 180), mime: file.mime, dataUrl: file.dataUrl }];\n    }) : [];\n    if (Array.isArray(body.attachments) && body.attachments.length !== attachments.length) return reply(400, { error: "ATTACHMENT_INVALID" });
     const system = typeof body.system === "string" && body.system.trim()
       ? body.system.trim().slice(0, 8000)
       : "أنت AbanoubAI، مساعد عملي يجيب بلغة المستخدم. كن دقيقًا، صرّح بعدم اليقين، ولا تدّع تنفيذ أي إجراء على الجهاز أو الخدمات ما لم يتم التحقق منه. اطلب موافقة واضحة قبل الإجراءات الخارجية أو التي تغيّر بيانات أو إعدادات.";
@@ -103,7 +103,7 @@ Deno.serve(async (req: Request) => {
       "@cf/qwen/qwen3-30b-a3b-fp8",
     ];
     const attempts = await Promise.all(cloudModels.map(async (model) => {
-      try { return { model, ok: true, text: await cloudflareChat(model, messages, system) }; }
+      try { return { model, ok: true, text: await cloudflareChat(model, messages, system, attachments) }; }
       catch (error) { return { model, ok: false, error: error instanceof Error ? error.message : "request failed" }; }
     }));
     const successful = attempts.filter((item): item is { model: string; ok: true; text: string } => item.ok);
