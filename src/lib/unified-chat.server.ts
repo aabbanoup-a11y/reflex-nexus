@@ -16,7 +16,6 @@ function encodeBase64(buffer: ArrayBuffer) {
 }
 
 function configuredModels(hasImage: boolean, hasDocument: boolean, hasVideo: boolean) {
-  const status = (globalThis as any).__unused;
   return import("./network.server").then(({ integrationStatus }) => {
     const ready = integrationStatus();
     const candidates: string[] = [];
