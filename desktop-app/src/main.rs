@@ -287,10 +287,30 @@ fn get_local_status(app: AppHandle, state: State<'_, RuntimeState>) -> Result<se
 #[tauri::command]
 fn stop_local_model(state: State<'_, RuntimeState>) { stop_child(&state); }
 
+
+#[tauri::command]
+async fn check_updates() -> Result<serde_json::Value, String> {
+    let client = Client::builder().user_agent("AbanoubAI-Desktop").timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
+    let response = client.get("https://api.github.com/repos/aabbanoup-a11y/reflex-nexus/releases/latest")
+        .send().await.map_err(|e| format!("تعذر فحص التحديثات: {e}"))?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(serde_json::json!({"available":false,"message":"لم يتم نشر إصدار مستقر بعد."}));
+    }
+    if !response.status().is_success() { return Err(format!("فشل فحص التحديثات: HTTP {}", response.status())); }
+    let release: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "available": true,
+        "version": release["tag_name"],
+        "url": release["html_url"],
+        "published_at": release["published_at"],
+        "notes": release["body"]
+    }))
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,save_memory,save_feedback,get_local_status,stop_local_model])
+        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,save_memory,save_feedback,get_local_status,stop_local_model,check_updates])
         .run(tauri::generate_context!())
         .expect("error while running AbanoubAI Desktop");
 }
