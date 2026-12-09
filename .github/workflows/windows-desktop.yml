@@ -115,6 +115,15 @@ jobs:
           Invoke-WebRequest -Uri 'https://github.com/tesseract-ocr/tessdata_fast/raw/main/ara.traineddata' -OutFile "$target/tessdata/ara.traineddata"
           if (-not (Test-Path "$target/tessdata/eng.traineddata")) { throw 'English OCR data missing' }
           Get-Item "$target/tesseract.exe","$target/tessdata/ara.traineddata" | Format-Table Name,Length
+      - name: Arabic speech round-trip smoke test (Piper TTS to Whisper STT)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri 'https://huggingface.co/ggerganov/whisper.cpp/resolve/v1.7.6/ggml-tiny.bin?download=true' -OutFile build/ggml-tiny.bin
+          $whisper = Get-ChildItem build/whisper -Filter whisper-cli.exe -Recurse | Select-Object -First 1
+          if (-not $whisper) { throw 'whisper-cli.exe is missing' }
+          $transcript = & $whisper.FullName -m build/ggml-tiny.bin -f build/arabic-tts-smoke.wav -l ar -nt -np -t 2
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace(($transcript | Out-String))) { throw 'Arabic Whisper transcription smoke test failed' }
+          Write-Host "PASS Arabic speech round-trip transcript: $transcript"
       - name: Smoke-test offline OCR and FFmpeg runtimes
         shell: pwsh
         run: |
