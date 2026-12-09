@@ -73,9 +73,11 @@ jobs:
           Expand-Archive -Path build/ffmpeg.zip -DestinationPath build/ffmpeg -Force
           $exe = Get-ChildItem build/ffmpeg -Filter ffmpeg.exe -Recurse | Select-Object -First 1
           if (-not $exe) { throw 'ffmpeg.exe was not found in downloaded archive' }
-          New-Item -ItemType Directory -Force desktop-app/binaries | Out-Null
-          Copy-Item $exe.FullName desktop-app/binaries/ffmpeg.exe -Force
-          Get-Item desktop-app/binaries/ffmpeg.exe | Format-List Name,Length
+          $target = 'desktop-app/binaries/ffmpeg'
+          New-Item -ItemType Directory -Force $target | Out-Null
+          Copy-Item "$($exe.Directory.FullName)\*" $target -Recurse -Force
+          if (-not (Test-Path "$target/ffmpeg.exe")) { throw 'Bundled FFmpeg executable missing after staging' }
+          Get-Item "$target/ffmpeg.exe" | Format-List Name,Length
       - name: Bundle offline Arabic Piper speech synthesis
         shell: pwsh
         run: |
