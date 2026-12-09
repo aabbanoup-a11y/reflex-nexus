@@ -127,3 +127,21 @@ $("memory-backup-file").onchange=async()=>{
  finally{b.disabled=false;$("memory-backup-file").value="";}
 };
 
+
+async function loadActivity(){
+ const host=$("activity-list");host.textContent="جارٍ تحميل سجل النشاط...";
+ try{
+  const events=await invoke("list_activity_events",{limit:150});
+  host.innerHTML="";
+  if(!events.length){host.textContent="لا توجد أحداث مسجلة بعد.";return;}
+  for(const event of events){
+   const card=document.createElement("article");card.className="memory-item activity-item";
+   const title=document.createElement("strong");title.textContent=event.title;
+   const meta=document.createElement("small");meta.textContent=(event.kind||"event")+" · "+(event.status||"info")+" · "+(event.created_at||"");
+   const detail=document.createElement("p");detail.textContent=event.detail||"";
+   card.append(title,meta,detail);host.append(card);
+  }
+ }catch(e){host.textContent="تعذر تحميل سجل النشاط: "+String(e);}
+}
+$("activity-nav").onclick=()=>{closePanels();$("activity-panel").hidden=false;loadActivity();};
+$("close-activity").onclick=()=>$("activity-panel").hidden=true;
