@@ -4,6 +4,7 @@ import { executeCapabilityText, parseCapabilityCalls } from "@/core/capability-e
 import type { ChatAttachment } from "@/core/orchestrator";
 import type { RequestAuth } from "./request-auth.server";
 import { loadConsentedMemoryContext } from "./memory.functions";
+import { modelOrderForTask, rotateModelOrder, routeTask, type TaskTier } from "@/core/task-routing";
 
 type Progress = (stage: string) => void;
 type ModelPart = { kind: "image" | "file"; url: string; mime: string; name: string };
@@ -15,26 +16,15 @@ function encodeBase64(buffer: ArrayBuffer) {
   return btoa(binary);
 }
 
-function configuredModels(hasImage: boolean, hasDocument: boolean, hasVideo: boolean) {
-  return import("./network.server").then(({ integrationStatus }) => {
-    const ready = integrationStatus();
-    const candidates: string[] = [];
-    if (hasVideo) {
-      if (ready.models.google) candidates.push("google/gemini-2.5-flash");
-      return candidates;
-    }
-    if (hasImage || hasDocument) {
-      if (ready.models.google) candidates.push("google/gemini-2.5-flash");
-      if (ready.models.anthropic) candidates.push("anthropic/claude-3-5-haiku-latest");
-      if (hasImage && ready.models.cloudflare) candidates.push("cf/@cf/meta/llama-3.2-11b-vision-instruct");
-      if (hasImage && ready.models.openai) candidates.push("openai/gpt-4o-mini");
-      return candidates;
-    }
-    if (ready.models.cloudflare) candidates.push("cf/@cf/meta/llama-3.1-8b-instruct-fast");
-    if (ready.models.google) candidates.push("google/gemini-2.5-flash");
-    if (ready.models.openai) candidates.push("openai/gpt-4o-mini");
-    if (ready.models.anthropic) candidates.push("anthropic/claude-3-5-haiku-latest");
-    return candidates;
+async function configuredModels(tier: TaskTier) {
+  const { integrationStatus } = await import("./network.server");
+  const ready = integrationStatus();
+  return modelOrderForTask(tier).filter((id) => {
+    if (id.startsWith("cf/")) return ready.models.cloudflare;
+    if (id.startsWith("google/")) return ready.models.google;
+    if (id.startsWith("openai/")) return ready.models.openai;
+    if (id.startsWith("anthropic/")) return ready.models.anthropic;
+    return false;
   });
 }
 
@@ -68,11 +58,21 @@ async function callLovableGateway(instructions: string, input: string, parts: Mo
   return payload.answer.trim();
 }
 
-export async function modelText(instructions: string, input: string, parts: ModelPart[] = [], context?: RequestAuth) {
-  const hasImage = parts.some((part) => part.mime.startsWith("image/"));
-  const hasVideo = parts.some((part) => part.mime.startsWith("video/") || part.mime.startsWith("audio/"));
-  const hasDocument = parts.some((part) => part.mime === "application/pdf");
-  const candidates = await configuredModels(hasImage, hasDocument, hasVideo);
+export async function modelText(
+  instructions: string,
+  input: string,
+  parts: ModelPart[] = [],
+  context?: RequestAuth,
+  tier?: TaskTier,
+  participantSlot = 0,
+) {
+  const route = tier ?? routeTask(input, {
+    image: parts.some((part) => part.mime.startsWith("image/")),
+    document: parts.some((part) => part.mime === "application/pdf"),
+    audio: parts.some((part) => part.mime.startsWith("audio/")),
+    video: parts.some((part) => part.mime.startsWith("video/")),
+  });
+  const candidates = rotateModelOrder(await configuredModels(route), participantSlot);
   const { callModel } = await import("./network.server");
   const failures: string[] = [];
   for (const model of candidates) {
@@ -89,11 +89,7 @@ export async function modelText(instructions: string, input: string, parts: Mode
       failures.push(`بوابة Supabase: ${error instanceof Error ? error.message.slice(0, 240) : "فشل المزود"}`);
     }
   }
-  if (!failures.length) {
-    throw new Error(hasVideo
-      ? "تحليل الفيديو والصوت يحتاج مفتاح Google Gemini مضبوطًا على الخادم."
-      : "لا يوجد مزود نموذج سحابي مضبوط. لم يبدأ استدعاء نموذج.");
-  }
+  if (!failures.length) throw new Error("لا يوجد مزود نموذج متاح لهذه المهمة؛ لم يبدأ استدعاء نموذج.");
   throw new Error(`فشلت النماذج المتاحة بالتتابع: ${failures.join(" | ")}`);
 }
 
@@ -130,28 +126,60 @@ export async function runUnifiedChat(message: string, attachments: ChatAttachmen
   await import("./capability-runtime.server");
   const [{ parts, extractedText }, employees, history, memory] = await Promise.all([
     loadAttachmentParts(attachments, context),
-    context.supabase.from("employees").select("id,department_name,role_description,primary_model").eq("lifecycle_status", "ACTIVE").order("code").limit(200),
+    context.supabase.from("employees").select("id,department_name,role_description").eq("lifecycle_status", "ACTIVE").order("code").limit(200),
     context.supabase.from("network_messages").select("who,content").eq("user_id", context.userId).order("created_at", { ascending: false }).limit(24),
     loadConsentedMemoryContext(context.supabase, context.userId),
   ]);
   if (history.error) throw new Error("تعذر قراءة المحادثة من حسابك.");
-  const roster: Expert[] = employees.error ? [] : (employees.data ?? []).map((employee) => ({ id: employee.id, department: employee.department_name ?? "عام", job_title: employee.role_description ?? "خبير", ai_model: employee.primary_model ?? null }));
+  // Employee rows are temporary role/persona templates only. Their saved model assignment is ignored.
+  // Every configured AI provider may take any selected role for this request.
+  const roster: Expert[] = employees.error ? [] : (employees.data ?? []).map((employee) => ({ id: employee.id, department: employee.department_name ?? "عام", job_title: employee.role_description ?? "خبير" }));
   const attachmentText = extractedText.join("\n\n").slice(0, 1500);
   const transcript = (history.data ?? []).slice(0, 8).reverse().map((row) => `${row.who === "me" ? "المستخدم" : "المساعد"}: ${row.content.slice(0, 360)}`).join("\n");
   const shared = `الطلب الحالي: ${message.slice(0, 8000)}\nالذاكرة ذات الصلة: ${memory.slice(0, 1000)}\nسياق سابق: ${transcript.slice(-1800)}\n${attachmentText}`.slice(0, 11000);
-  const noTools = "أنت خبير داخلي. حلل اختصاصك فقط بالعربية. لا تُصدر أوامر أدوات ولا تدّع تنفيذ عمليات خارجية. اذكر التعارضات وعدم اليقين.";
+  const noTools = "أنت مساعد متخصص مؤقت. يتم تحديد الدور حسب المهمة الحالية فقط، ولا يوجد نموذج مرتبط دائمًا بموظف أو دور. لا تُصدر أوامر أدوات ولا تدّع تنفيذ عمليات خارجية. اذكر الأدلة والافتراضات ومواطن عدم اليقين.";
+  const routing = routeTask(message, {
+    image: parts.some((part) => part.kind === "image"),
+    document: parts.some((part) => part.mime === "application/pdf"),
+    audio: attachments.some((part) => part.mime.startsWith("audio/")),
+    video: attachments.some((part) => part.mime.startsWith("video/")),
+  });
   const result = await orchestrate(message, roster, {
     progress,
     plan: async (request, team) => {
-      const compactRoster = team.map((expert, index) => `${index}|${expert.department.slice(0, 12)}|${expert.job_title.slice(0, 18)}`).join("\n");
-      const output = await modelText('أنت المنسق. اختر صفرًا إلى ثلاثة أرقام فهرس من القائمة فقط حسب الاختصاص. أخرج JSON فقط: {"experts":[0,1],"review":false}. لا تختر رقمًا غير موجود. اجعل review=true عند وجود تعارض أو حاجة لتدقيق.', `الطلب: ${request.slice(0, 2500)}\nقائمة الخبراء (رقم|قسم|مهمة):\n${compactRoster}\nالمرفقات: ${attachments.map((a) => a.name).join("، ")}`, parts, context);
-      const plan = JSON.parse(output.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")) as { experts?: unknown[]; review?: boolean };
+      const compactRoster = team.map((expert, index) => `${index}|${expert.department.slice(0, 14)}|${expert.job_title.slice(0, 22)}`).join("\n");
+      const rounds = routing === "complex" || routing === "code" ? 2 : 1;
+      const output = await modelText(
+        'أنت منسق مؤقت. اختر 2 أو 3 تخصصات من القائمة بحسب رسالة المستخدم. هذه ملفات أدوار وليست تعيينات دائمة؛ لا تربط أي تخصص بنموذج بعينه. اختر review=true. أخرج JSON فقط: {"experts":[0,1],"review":true,"rounds":1}. لا تختر فهرسًا غير موجود.',
+        `الطلب: ${request.slice(0, 2500)}\nقائمة ملفات الأدوار (فهرس|قسم|وصف):\n${compactRoster}\nعدد جولات المناظرة: ${rounds}\nالمرفقات: ${attachments.map((a) => a.name).join("، ")}`,
+        parts, context, routing, 0,
+      );
+      const plan = JSON.parse(output.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")) as { experts?: unknown[]; review?: boolean; rounds?: number };
       const experts = (plan.experts ?? []).map((value) => typeof value === "number" && Number.isInteger(value) ? team[value]?.id : undefined).filter((id): id is string => Boolean(id));
-      return { experts, review: plan.review === true };
+      return { experts, review: true, rounds };
     },
-    ask: (expert) => modelText(`${noTools}\nتخصصك: ${expert.department} / ${expert.job_title}. لا تدّع استخدام نموذج الموظف غير المتحقق منه.`, shared, [], context),
-    review: (_request, responses) => modelText(`${noTools} راجع الآراء التالية وحدد التعارض الحقيقي وحله بالدليل أو صرّح بعدم اليقين.`, `${shared}\n${responses.join("\n\n")}`, parts, context),
-    synthesize: (_request, responses, errors) => modelText(`أنت AbanoubAI. اعرض جوابًا عربيًا موحدًا، أزل التكرار وعالج التعارضات، لا تعرض قائمة الموظفين. لا تدّع تنفيذ أي أداة قبل نتيجتها. اطلب الأدوات بصيغة [[CAPABILITY:tool.id|{"key":"value"}]] في سطر مستقل. الحساسة تحتاج موافقة المستخدم وليس موافقة النموذج. الأدوات المتاحة فعليًا: ${JSON.stringify(discoverCapabilities())}`, `${shared}\nآراء داخلية:\n${responses.join("\n\n")}\nالقيود: ${errors.join("؛ ")}`, parts, context),
+    ask: (expert, _request, slot) => modelText(
+      `${noTools}\nأنت الآن تتقمص مؤقتًا هذا التخصص بحسب الطلب الحالي: ${expert.department} / ${expert.job_title}. لا تكشف هذا التعيين للمستخدم. حلل المطلوب من زاوية اختصاصك، وقدّم إجابة مستقلة مع أدلة وافتراضات واضحة.`,
+      shared, parts, context, routing, slot + 1,
+    ),
+    review: async (_request, responses, round) => {
+      const prior = `${shared}\nالمسودات المستقلة:\n${responses.join("\n\n")}\nرقم جولة المراجعة: ${round + 1}.`;
+      const challenge = await modelText(
+        `${noTools} أنت الآن المعارض المستقل. ابحث عن الخطأ أو النقص أو الافتراض غير المثبت، وقدم أقوى اعتراض محدد. لا تعارض لمجرد المعارضة؛ إذا كانت المسودات سليمة، اكتب بوضوح أنه لا يوجد تعارض جوهري.`,
+        prior, parts, context, routing, 3 + round * 2,
+      );
+      const rebuttal = await modelText(
+        `${noTools} أنت الآن المجيب عن الاعتراض. افحص الاعتراض بموضوعية، اقبل الصحيح منه، صحح ما يلزم، واذكر ما بقي غير محسوم. لا تدافع عن مسودة خاطئة.`,
+        `${prior}\nالاعتراض المطلوب الرد عليه:\n${challenge}`,
+        parts, context, routing, 4 + round * 2,
+      );
+      return `مراجعة الجولة ${round + 1}:\nالاعتراض: ${challenge}\nالرد والتصحيح: ${rebuttal}`;
+    },
+    synthesize: (_request, responses, errors) => modelText(
+      `أنت المراجع النهائي. قدّم ردًا عربيًا واحدًا للمستخدم فقط. اجمع ما ثبت، عالج الاعتراضات، افصل الحقائق عن الافتراضات، واذكر عدم اليقين إن بقي. لا تعرض أسماء النماذج أو الموظفين أو الأدوار الداخلية أو سجل المناظرة. لا تدّع تنفيذ أداة قبل نتيجة موثقة. اطلب الأدوات بصيغة [[CAPABILITY:tool.id|{"key":"value"}]] في سطر مستقل. العمليات الحساسة تحتاج موافقة المستخدم. الأدوات المتاحة فعليًا: ${JSON.stringify(discoverCapabilities())}`,
+      `${shared}\nالمسودات والاعتراضات والردود:\n${responses.join("\n\n")}\nالقيود: ${errors.join("؛ ")}`,
+      parts, context, routing, 7,
+    ),
   });
   progress("التحقق من الأدوات والنتيجة");
   const calls = parseCapabilityCalls(result.text);
