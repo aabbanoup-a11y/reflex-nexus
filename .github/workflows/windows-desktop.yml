@@ -242,6 +242,31 @@ jobs:
           } finally {
             foreach ($server in $servers) { if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force } }
           }
+      - name: Smoke-test optional Qwen3 fallback model
+        shell: pwsh
+        run: |
+          $file = 'build/models/qwen3.gguf'
+          $url = 'https://huggingface.co/bartowski/Qwen_Qwen3-0.6B-GGUF/resolve/7bcae0bc7b0606f1e948f8cdb31b98a2c10635db/Qwen_Qwen3-0.6B-Q4_K_M.gguf?download=true'
+          Invoke-WebRequest -Uri $url -OutFile $file
+          if ((Get-Item $file).Length -ne 484220320) { throw 'Qwen3 file size mismatch' }
+          $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne '4c42fc7355a3c2df336e365cfdb3462ca41e34ca') { throw 'Qwen3 SHA-256 mismatch' }
+          $server = Start-Process -FilePath 'desktop-app/binaries/llama-server.exe' -ArgumentList @('--model',$file,'--host','127.0.0.1','--port','39283','--ctx-size','512','--threads','2','--n-gpu-layers','0','--no-webui','--jinja') -PassThru -WindowStyle Hidden
+          try {
+            $ready = $false
+            for ($i=0; $i -lt 180; $i++) {
+              Start-Sleep -Seconds 1
+              try { $null = Invoke-RestMethod -Uri 'http://127.0.0.1:39283/health' -TimeoutSec 3; $ready = $true; break } catch {}
+              if ($server.HasExited) { throw 'Qwen3 llama-server exited while loading' }
+            }
+            if (-not $ready) { throw 'Qwen3 did not become ready' }
+            $payload = @{model='local-model';messages=@(@{role='system';content='Reply briefly in Arabic. /no_think'},@{role='user';content='اكتب جاهز فقط.'});temperature=0;max_tokens=24} | ConvertTo-Json -Depth 6
+            $answer = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:39283/v1/chat/completions' -ContentType 'application/json' -Body $payload -TimeoutSec 180
+            if ([string]::IsNullOrWhiteSpace($answer.choices[0].message.content)) { throw 'Qwen3 returned an empty answer' }
+            Write-Host "PASS Qwen3 Arabic fallback smoke test: $($answer.choices[0].message.content)"
+          } finally {
+            if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
+          }
       - name: Build frontend
         working-directory: desktop-app
         run: npm run build --prefix ui
