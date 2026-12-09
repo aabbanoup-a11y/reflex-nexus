@@ -8,7 +8,7 @@ import {
   type RiskClass,
 } from "@/core/capability-registry";
 import { expandSkill, AGENT_SKILLS } from "./agent-skills";
-import { requiresPhoneApproval } from "./command-protocol";
+import { requiresPhoneApproval } from "@/core/command-protocol";
 import { NET_MODELS, WORK_BRANCH } from "./models30";
 import * as network from "./network.server";
 
