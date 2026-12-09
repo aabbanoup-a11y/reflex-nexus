@@ -427,8 +427,9 @@ async fn synthesize_speech(app: AppHandle, text: String) -> Result<String,String
     let output=dir.join(format!("speech-{}.wav",std::process::id()));
     let text=value.to_string();
     let wav=output.clone();
+    let runtime_dir=exe.parent().map(Path::to_path_buf).ok_or_else(||"مسار محرك النطق غير صالح".to_string())?;
     let bytes=tokio::task::spawn_blocking(move || {
-        let mut child=Command::new(exe).arg("--model").arg(model).arg("--config").arg(config).arg("--output_file").arg(&wav)
+        let mut child=Command::new(exe).current_dir(runtime_dir).arg("--model").arg(model).arg("--config").arg(config).arg("--output_file").arg(&wav)
             .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e|format!("تعذر تشغيل النطق العربي: {e}"))?;
         if let Some(mut stdin)=child.stdin.take() { stdin.write_all(text.as_bytes()).map_err(|e|e.to_string())?; }
         let result=child.wait_with_output().map_err(|e|e.to_string())?;
