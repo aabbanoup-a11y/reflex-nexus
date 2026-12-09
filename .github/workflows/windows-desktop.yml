@@ -187,25 +187,51 @@ jobs:
       - name: Long-chat and failover runtime smoke tests
         shell: pwsh
         run: |
-          $models = @(@{id='qwen';port=39281},@{id='llama';port=39282})
+          $models = @(
+            @{id='qwen';port=39281;file='build/models/qwen.gguf'},
+            @{id='llama';port=39282;file='build/models/llama.gguf'}
+          )
           foreach ($model in $models) {
-            $history = [System.Collections.Generic.List[object]]::new()
-            $history.Add(@{role='system';content='Reply briefly in Arabic and retain context.'})
-            for ($turn=1; $turn -le 12; $turn++) {
-              $history.Add(@{role='user';content="الجولة $turn، اكتب تم ورقم الجولة."})
-              $body = @{model='local-model';messages=$history;temperature=0;max_tokens=32} | ConvertTo-Json -Depth 8
-              $result = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$($model.port)/v1/chat/completions" -ContentType 'application/json' -Body $body -TimeoutSec 180
-              if ([string]::IsNullOrWhiteSpace($result.choices[0].message.content)) { throw "Empty reply from $($model.id) at turn $turn" }
-              $history.Add(@{role='assistant';content=$result.choices[0].message.content})
-            }
-            Write-Host "PASS sustained 12-turn chat: $($model.id)"
+            if (-not (Test-Path $model.file)) { throw "Model file missing for long-chat test: $($model.id)" }
           }
-          # Stop one engine and confirm its peer still generates a reply.
-          $firstPid = (Get-NetTCPConnection -LocalPort 39281 -State Listen | Select-Object -First 1 -ExpandProperty OwningProcess)
-          if ($firstPid) { Stop-Process -Id $firstPid -Force; Start-Sleep -Seconds 2 }
-          $fallback = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:39282/v1/chat/completions' -ContentType 'application/json' -Body '{"model":"local-model","messages":[{"role":"user","content":"اكتب مستمر فقط."}],"max_tokens":24}' -TimeoutSec 180
-          if ([string]::IsNullOrWhiteSpace($fallback.choices[0].message.content)) { throw 'Peer failover smoke test failed' }
-          Write-Host 'PASS surviving local model after peer shutdown'
+          $servers = @()
+          try {
+            foreach ($model in $models) {
+              $args = @("--model",$model.file,"--host","127.0.0.1","--port",$model.port,"--ctx-size","1024","--threads","2","--n-gpu-layers","0","--no-webui")
+              $servers += Start-Process -FilePath "desktop-app/binaries/llama-server.exe" -ArgumentList $args -PassThru -WindowStyle Hidden
+            }
+            foreach ($model in $models) {
+              $ready = $false
+              for ($i=0; $i -lt 180; $i++) {
+                Start-Sleep -Seconds 1
+                try { $null = Invoke-RestMethod -Uri "http://127.0.0.1:$($model.port)/health" -TimeoutSec 3; $ready = $true; break } catch {}
+                if (($servers | Where-Object { $_.HasExited }).Count -gt 0) { throw "A local engine exited before long-chat: $($model.id)" }
+              }
+              if (-not $ready) { throw "Local engine not ready for long-chat: $($model.id)" }
+            }
+            foreach ($model in $models) {
+              $history = [System.Collections.Generic.List[object]]::new()
+              $history.Add(@{role='system';content='Reply briefly in Arabic and retain context.'})
+              for ($turn=1; $turn -le 12; $turn++) {
+                $history.Add(@{role='user';content="الجولة $turn، اكتب تم ورقم الجولة."})
+                $body = @{model='local-model';messages=$history;temperature=0;max_tokens=32} | ConvertTo-Json -Depth 8
+                $result = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$($model.port)/v1/chat/completions" -ContentType 'application/json' -Body $body -TimeoutSec 180
+                if ([string]::IsNullOrWhiteSpace($result.choices[0].message.content)) { throw "Empty reply from $($model.id) at turn $turn" }
+                $history.Add(@{role='assistant';content=$result.choices[0].message.content})
+              }
+              Write-Host "PASS sustained 12-turn chat: $($model.id)"
+            }
+            # Shut down Qwen and verify that the independent Llama engine remains responsive.
+            $firstPid = (Get-NetTCPConnection -LocalPort 39281 -State Listen | Select-Object -First 1 -ExpandProperty OwningProcess)
+            if (-not $firstPid) { throw 'Could not identify the first model process for failover test' }
+            Stop-Process -Id $firstPid -Force
+            Start-Sleep -Seconds 2
+            $fallback = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:39282/v1/chat/completions' -ContentType 'application/json' -Body '{"model":"local-model","messages":[{"role":"user","content":"اكتب مستمر فقط."}],"max_tokens":24}' -TimeoutSec 180
+            if ([string]::IsNullOrWhiteSpace($fallback.choices[0].message.content)) { throw 'Peer failover smoke test failed' }
+            Write-Host 'PASS surviving local model after peer shutdown'
+          } finally {
+            foreach ($server in $servers) { if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force } }
+          }
       - name: Build frontend
         working-directory: desktop-app
         run: npm run build --prefix ui
