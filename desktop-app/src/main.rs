@@ -162,6 +162,7 @@ async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
     }
     file.flush().await.map_err(|e| e.to_string())?;
     file.sync_all().await.map_err(|e| e.to_string())?;
+    drop(file);
     if received != model.bytes {
         let _ = tokio::fs::remove_file(&temp).await;
         return Err(format!("الملف غير مكتمل: {received} من {} بايت", model.bytes));
