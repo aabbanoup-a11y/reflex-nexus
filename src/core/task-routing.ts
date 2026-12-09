@@ -7,12 +7,14 @@ const SIMPLE_SIGNALS = /^(hi|hello|thanks|thank you|مرحبا|أهلا|اهلا
 
 export function routeTask(message: string, media: TaskMedia = {}): TaskTier {
   if (media.image || media.document || media.audio || media.video) return "multimodal";
-  if (CODE_SIGNALS.test(message)) return "code";
   const compact = message.trim();
-  if (SIMPLE_SIGNALS.test(compact) || (compact.length <= 180 && !COMPLEX_SIGNALS.test(compact))) return "simple";
   const score = (compact.length > 1400 ? 2 : compact.length > 650 ? 1 : 0)
     + (COMPLEX_SIGNALS.test(compact) ? 2 : 0)
     + (/[\n•]|\b(and|then|also|step|phase|requirement)\b|وكمان|بالاضافه|بالإضافة|خطوه|خطوة|مراحل/i.test(compact) ? 1 : 0);
+  const isCode = CODE_SIGNALS.test(compact);
+  if (isCode && score >= 3) return "complex-code";
+  if (isCode) return "code";
+  if (SIMPLE_SIGNALS.test(compact) || (compact.length <= 180 && !COMPLEX_SIGNALS.test(compact))) return "simple";
   return score >= 3 ? "complex" : "standard";
 }
 
