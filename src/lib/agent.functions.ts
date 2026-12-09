@@ -35,7 +35,7 @@ async function screenshot(url: string, steps: BrowserStep[]) {
       }
       if (step.action === "wait") return `await new Promise(resolve=>setTimeout(resolve,${step.ms}));`;
       return `(()=>{const link=document.querySelector(${JSON.stringify(step.selector)});if(!(link instanceof HTMLAnchorElement))throw new Error("Only anchor links are allowed");const destination=new URL(link.href,location.href);if(destination.origin!==location.origin)throw new Error("Cross-origin navigation is blocked");link.click();})();`;
-    }).join("\\n");
+    }).join(";");
     body["addScriptTag"] = [{ content: `(async()=>{${scripts}})();` }];
     body["waitForTimeout"] = steps.reduce((sum, step) => sum + (step.action === "wait" ? step.ms : 700), 0) + 900;
   }
