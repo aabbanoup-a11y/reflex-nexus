@@ -271,6 +271,9 @@ jobs:
       - name: Build frontend
         working-directory: desktop-app
         run: npm run build --prefix ui
+      - name: Run desktop Rust unit tests
+        working-directory: desktop-app
+        run: cargo test --locked
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
       - name: Build Windows MSI and NSIS installer

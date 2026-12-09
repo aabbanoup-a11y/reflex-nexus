@@ -892,9 +892,29 @@ fn update_scheduled_task(app: AppHandle, id: i64, task: ScheduledTaskInput) -> R
     let repeat=task.repeat_seconds.unwrap_or(0);
     if repeat!=0 && repeat<60 { return Err("أقل تكرار مسموح به دقيقة واحدة".into()); }
     let conn=db(&app)?;
-    let changed=conn.execute("UPDATE scheduled_tasks SET title=?1,due_at=?2,repeat_seconds=?3,enabled=?4 WHERE id=?5",params![title,task.due_at,repeat,task.enabled.unwrap_or(true) as i64,id]).map_err(|e|e.to_string())?;
-    if changed==0 { return Err("المهمة غير موجودة".into()); }
-    sync_os_scheduled_task(id, title, task.due_at, repeat, task.enabled.unwrap_or(true))?;
+    let previous: (String, i64, i64, i64) = conn.query_row(
+        "SELECT title,due_at,repeat_seconds,enabled FROM scheduled_tasks WHERE id=?1",
+        [id],
+        |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)),
+    ).map_err(|_| "المهمة غير موجودة".to_string())?;
+    let enabled=task.enabled.unwrap_or(true);
+    // Keep the operating-system schedule and SQLite row in sync. Register the new
+    // task first, and restore the previous OS schedule if the database write fails.
+    sync_os_scheduled_task(id, title, task.due_at, repeat, enabled)?;
+    let changed=match conn.execute(
+        "UPDATE scheduled_tasks SET title=?1,due_at=?2,repeat_seconds=?3,enabled=?4 WHERE id=?5",
+        params![title,task.due_at,repeat,enabled as i64,id],
+    ) {
+        Ok(count) => count,
+        Err(error) => {
+            let _=sync_os_scheduled_task(id,&previous.0,previous.1,previous.2,previous.3!=0);
+            return Err(error.to_string());
+        }
+    };
+    if changed==0 {
+        let _=sync_os_scheduled_task(id,&previous.0,previous.1,previous.2,previous.3!=0);
+        return Err("المهمة غير موجودة".into());
+    }
     record_activity(&app, "task", "تم تحديث تذكير", title, "success");
     Ok(())
 }
