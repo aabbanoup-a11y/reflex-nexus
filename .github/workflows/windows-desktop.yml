@@ -120,6 +120,10 @@ jobs:
         shell: pwsh
         run: |
           Invoke-WebRequest -Uri 'https://huggingface.co/ggerganov/whisper.cpp/resolve/v1.7.6/ggml-tiny.bin?download=true' -OutFile build/ggml-tiny.bin
+          $whisperBundle = 'desktop-app/binaries/whisper'
+          New-Item -ItemType Directory -Force $whisperBundle | Out-Null
+          Copy-Item 'build/ggml-tiny.bin' "$whisperBundle/ggml-tiny.bin" -Force
+          if ((Get-Item "$whisperBundle/ggml-tiny.bin").Length -lt 50000000) { throw 'Bundled Whisper model is incomplete' }
           $whisper = Get-ChildItem build/whisper -Filter whisper-cli.exe -Recurse | Select-Object -First 1
           if (-not $whisper) { throw 'whisper-cli.exe is missing' }
           $transcript = & $whisper.FullName -m build/ggml-tiny.bin -f build/arabic-tts-smoke.wav -l ar -nt -np -t 2
@@ -158,6 +162,11 @@ jobs:
             Invoke-WebRequest -Uri $model.url -OutFile $model.file
             if ((Get-Item $model.file).Length -ne $model.size) { throw "Unexpected model file size: $($model.id)" }
           }
+          $bundleModels = 'desktop-app/binaries/models'
+          New-Item -ItemType Directory -Force $bundleModels | Out-Null
+          Copy-Item 'build/models/qwen.gguf' "$bundleModels/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf" -Force
+          Copy-Item 'build/models/llama.gguf' "$bundleModels/Llama-3.2-1B-Instruct-Q4_K_M.gguf" -Force
+          Write-Host 'Both local model weights staged for a self-contained offline installer.'
           $servers = @()
           try {
             foreach ($model in $models) {
