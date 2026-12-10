@@ -219,6 +219,15 @@ pub fn call_local_computer_read_tool(
     Ok(result)
 }
 
+pub fn shutdown_local_computer_agent(state: &ComputerAgentState) {
+    if let Ok(mut guard) = state.session.lock() {
+        if let Some(mut session) = guard.take() {
+            let _ = session.child.kill();
+            let _ = session.child.wait();
+        }
+    }
+}
+
 #[tauri::command]
 pub fn stop_local_computer_agent(state: State<'_, ComputerAgentState>) -> Result<(), String> {
     let mut guard = state.session.lock().map_err(|e| e.to_string())?;
