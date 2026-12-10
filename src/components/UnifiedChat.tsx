@@ -212,6 +212,6 @@ export function UnifiedChat() {
         <Textarea aria-label="رسالتك إلى AbanoubAI" placeholder="اكتب رسالتك أو أرفق ملفات..." value={input} disabled={busy !== ""} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} className="max-h-40 min-h-14 flex-1 resize-none" />
         <Button type="submit" size="icon" className="size-12 shrink-0" disabled={(!input.trim() && !pending.length) || Boolean(busy) || uploading} aria-label="إرسال الرسالة" title="إرسال"><Send className="size-5" /></Button>
       </form>
-    </>}
+    </>
   </main>;
 }
