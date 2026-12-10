@@ -19,7 +19,7 @@ export async function ensureAppUser(): Promise<User> {
   if (!guestSignIn) {
     const pending = supabase.auth.signInAnonymously({
       options: { data: { display_name: "ضيف AbanoubAI" } },
-    }).then(({ data, error }) => {
+    }).then(async ({ data, error }) => {
       if (error) throw error;
       if (!data.user) throw new Error("لم يُنشأ مستخدم ضيف.");
       await ensureUserProfile(data.user);
