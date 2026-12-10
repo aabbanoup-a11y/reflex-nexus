@@ -29,6 +29,20 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+      - name: Bundle pinned Desktop Commander local MCP runtime
+        shell: pwsh
+        run: |
+          $stage = 'build/desktop-commander-stage'
+          $target = 'desktop-app/binaries/desktop-commander'
+          New-Item -ItemType Directory -Force $stage,$target | Out-Null
+          npm install --ignore-scripts --no-audit --no-fund --omit=dev --prefix $stage '@wonderwhy-er/desktop-commander@0.3.5'
+          $node = (Get-Command node).Source
+          Copy-Item $node "$target/node.exe" -Force
+          Copy-Item "$stage/node_modules" "$target/node_modules" -Recurse -Force
+          if (-not (Test-Path "$target/node_modules/@wonderwhy-er/desktop-commander/dist/index.js")) { throw 'Pinned Desktop Commander MCP entrypoint missing' }
+          node --version
+          npm --version
+          Write-Host 'PASS pinned Desktop Commander local MCP staged; install scripts disabled to avoid install-time telemetry.'
       - name: Configure llama.cpp CPU runtime
         run: >
           cmake -S android-companion/third_party/llama.cpp -B build/llama -A x64
