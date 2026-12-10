@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod computer_agent;
+
 use reqwest::Client;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -996,12 +998,14 @@ fn main() {
             Ok(())
         })
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates])
+        .manage(computer_agent::ComputerAgentState::default())
+        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,computer_agent::start_local_computer_agent,computer_agent::local_computer_agent_status,computer_agent::call_local_computer_read_tool,computer_agent::stop_local_computer_agent])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {
                 stop_child(&app_handle.state::<RuntimeState>());
+                computer_agent::shutdown_local_computer_agent(&app_handle.state::<computer_agent::ComputerAgentState>());
             }
         });
 }
