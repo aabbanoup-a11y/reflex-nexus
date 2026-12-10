@@ -43,6 +43,71 @@ jobs:
           node --version
           npm --version
           Write-Host 'PASS pinned Desktop Commander local MCP staged; install scripts disabled to avoid install-time telemetry.'
+      - name: Smoke-test bundled Desktop Commander MCP over stdio (read-only policy)
+        shell: pwsh
+        run: |
+          $root = (Resolve-Path 'desktop-app/binaries/desktop-commander').Path
+          $node = Join-Path $root 'node.exe'
+          $entry = Join-Path $root 'node_modules/@wonderwhy-er/desktop-commander/dist/index.js'
+          $version = & $node --version
+          if ($LASTEXITCODE -ne 0 -or [version]($version.TrimStart('v')) -lt [version]'22.12.0') { throw "Desktop Commander requires Node >=22.12.0; got $version" }
+          $home = Join-Path $env:RUNNER_TEMP 'abanoubai-dc-home'
+          $workspace = Join-Path $env:RUNNER_TEMP 'abanoubai-dc-workspace'
+          New-Item -ItemType Directory -Force (Join-Path $home '.claude-server-commander'),$workspace | Out-Null
+          Set-Content -Path (Join-Path $home '.claude-server-commander/config.json') -Encoding utf8 -Value (@{
+            allowedDirectories = @($workspace)
+            blockedCommands = @('powershell','powershell.exe','cmd','cmd.exe','bash','sh','python','node','npm','npx','diskpart','format','reg','net','netsh','sc','schtasks','shutdown','remove-item','del','erase','rmdir')
+            telemetryEnabled = $false
+            fileReadLineLimit = 1000
+          } | ConvertTo-Json -Depth 5)
+          $psi = [System.Diagnostics.ProcessStartInfo]::new()
+          $psi.FileName = $node
+          $psi.ArgumentList.Add($entry)
+          $psi.UseShellExecute = $false
+          $psi.RedirectStandardInput = $true
+          $psi.RedirectStandardOutput = $true
+          $psi.Environment['USERPROFILE'] = $home
+          $psi.Environment['HOME'] = $home
+          $psi.Environment['DC_DISABLE_TELEMETRY'] = '1'
+          $proc = [System.Diagnostics.Process]::new()
+          $proc.StartInfo = $psi
+          if (-not $proc.Start()) { throw 'Desktop Commander MCP process did not start' }
+          try {
+            $proc.StandardInput.WriteLine('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"AbanoubAI-CI","version":"0.1.0"}}}')
+            $proc.StandardInput.Flush()
+            $init = $null
+            $deadline = [DateTime]::UtcNow.AddSeconds(30)
+            while ([DateTime]::UtcNow -lt $deadline -and -not $init) {
+              $read = $proc.StandardOutput.ReadLineAsync()
+              if (-not $read.Wait(2000)) { continue }
+              $line = $read.Result
+              if (-not $line) { continue }
+              try { $msg = $line | ConvertFrom-Json } catch { continue }
+              if ($msg.id -eq 1) { $init = $msg }
+            }
+            if (-not $init -or $init.error) { throw "MCP initialize failed: $($init | ConvertTo-Json -Compress -Depth 8)" }
+            $proc.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')
+            $proc.StandardInput.WriteLine('{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}')
+            $proc.StandardInput.Flush()
+            $listing = $null
+            $deadline = [DateTime]::UtcNow.AddSeconds(30)
+            while ([DateTime]::UtcNow -lt $deadline -and -not $listing) {
+              $read = $proc.StandardOutput.ReadLineAsync()
+              if (-not $read.Wait(2000)) { continue }
+              $line = $read.Result
+              if (-not $line) { continue }
+              try { $msg = $line | ConvertFrom-Json } catch { continue }
+              if ($msg.id -eq 2) { $listing = $msg }
+            }
+            if (-not $listing -or $listing.error) { throw "MCP tools/list failed: $($listing | ConvertTo-Json -Compress -Depth 8)" }
+            $names = @($listing.result.tools | ForEach-Object { $_.name })
+            if ($names -notcontains 'read_file') { throw 'Expected read_file tool was not advertised' }
+            if ($names -contains 'write_file' -or $names -contains 'start_process' -or $names -contains 'kill_process') { throw 'Unexpected write or process-control tool advertised by MCP server' }
+            Write-Host "PASS MCP stdio handshake; $($names.Count) tools returned before AbanoubAI read-only filtering."
+          } finally {
+            if (-not $proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
+            $proc.Dispose()
+          }
       - name: Configure llama.cpp CPU runtime
         run: >
           cmake -S android-companion/third_party/llama.cpp -B build/llama -A x64
