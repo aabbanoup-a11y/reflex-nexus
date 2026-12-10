@@ -263,4 +263,19 @@ mod tests {
         let workspace = PathBuf::from("C:/workspace");
         assert!(validate_tool_arguments(&workspace, "write_file", &json!({"path":"x.txt"})).is_err());
     }
+
+    #[test]
+    fn rejects_paths_that_escape_the_selected_workspace() {
+        use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+        let root = std::env::temp_dir().join(format!("abanoubai-agent-{}-{}", std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let workspace = root.join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::write(workspace.join("inside.txt"), "safe").unwrap();
+        fs::write(root.join("outside.txt"), "outside").unwrap();
+        let canonical = workspace.canonicalize().unwrap();
+        assert!(validate_tool_arguments(&canonical, "read_file", &json!({"path":"inside.txt"})).is_ok());
+        assert!(validate_tool_arguments(&canonical, "read_file", &json!({"path":"../outside.txt"})).is_err());
+        let _ = fs::remove_dir_all(root);
+    }
 }
