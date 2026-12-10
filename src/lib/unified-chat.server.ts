@@ -184,16 +184,17 @@ export async function runUnifiedChat(message: string, attachments: ChatAttachmen
     audio: attachments.some((part) => part.mime.startsWith("audio/")),
     video: attachments.some((part) => part.mime.startsWith("video/")),
   });
-  // Do not invent a multi-model review when only one configured model (or the
-  // single Supabase gateway fallback) is available for this task.
-  const independentModelCapacity = Math.max(1, (await configuredModels(routing)).length);
+  // Count only models actually exposed by this project's Lovable Gateway catalog.
+  // This discovery is cached for five minutes and does not call an inference model.
+  const independentModelCapacity = Math.max(1, (await lovableGatewayModels(routing)).length);
   const result = await orchestrate(message, roster, {
     progress,
     plan: async (request, team) => {
       const compactRoster = team.map((expert, index) => `${index}|${expert.department.slice(0, 14)}|${expert.job_title.slice(0, 22)}`).join("\n");
-      const participantLimit = Math.max(1, Math.min(3, independentModelCapacity, team.length));
-      const rounds = routing === "complex" || routing === "code" || routing === "complex-code" ? 2 : 1;
-      const reviewEnabled = participantLimit > 1;
+      const collaborativeTask = routing === "complex" || routing === "code" || routing === "complex-code";
+      const participantLimit = collaborativeTask ? Math.max(1, Math.min(2, independentModelCapacity, team.length)) : 1;
+      const rounds = collaborativeTask ? 2 : 1;
+      const reviewEnabled = collaborativeTask && participantLimit > 1;
       const plannerInstruction = `أنت منسق مؤقت. اختر من 1 إلى ${participantLimit} تخصصات من القائمة بحسب رسالة المستخدم. لا تتجاوز ${participantLimit}. هذه ملفات أدوار وليست تعيينات دائمة؛ لا تربط أي تخصص بنموذج بعينه. اختر review=${reviewEnabled}. أخرج JSON فقط بالشكل: {"experts":[0],"review":${reviewEnabled},"rounds":1}. لا تختر فهرسًا غير موجود.`;
       const output = await modelText(
         plannerInstruction,
