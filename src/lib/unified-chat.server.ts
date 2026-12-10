@@ -190,9 +190,14 @@ export async function runUnifiedChat(message: string, attachments: ChatAttachmen
     audio: attachments.some((part) => part.mime.startsWith("audio/")),
     video: attachments.some((part) => part.mime.startsWith("video/")),
   });
-  // Count only models actually exposed by this project's Lovable Gateway catalog.
-  // This discovery is cached for five minutes and does not call an inference model.
-  const independentModelCapacity = Math.max(1, (await lovableGatewayModels(routing)).length);
+  // Count models actually exposed by the Lovable catalog; if discovery is unavailable,
+  // retain the direct-provider fallback capacity instead of blocking the whole chat.
+  let independentModelCapacity = 1;
+  try {
+    independentModelCapacity = Math.max(1, (await lovableGatewayModels(routing)).length);
+  } catch {
+    independentModelCapacity = Math.max(1, (await configuredModels(routing)).length);
+  }
   const result = await orchestrate(message, roster, {
     progress,
     plan: async (request, team) => {
