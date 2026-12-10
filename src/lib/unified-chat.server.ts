@@ -5,7 +5,7 @@ import type { ChatAttachment } from "@/core/orchestrator";
 import type { RequestAuth } from "./request-auth.server";
 import { loadConsentedMemoryContext } from "./memory.functions";
 import { modelOrderForTask, rotateModelOrder, routeTask, type TaskTier } from "@/core/task-routing";
-import { GatewayError, listModels, streamResponse } from "@lovable.dev/ai-gateway";
+import { GatewayError, streamResponse } from "@lovable.dev/ai-gateway";
 import { CHAT_BUCKET, MAX_CHAT_BYTES, ownsAttachment, withModelFallback } from "@/core/chat-policy";
 
 type Progress = (stage: string) => void;
@@ -36,8 +36,14 @@ let gatewayModelCache: { expiresAt: number; ids: string[] } | null = null;
 async function lovableGatewayModels(tier: TaskTier) {
   if (!process.env["LOVABLE_API_KEY"]?.trim()) throw new Error("مفتاح Lovable AI Gateway غير مضبوط في بيئة الخادم.");
   if (!gatewayModelCache || gatewayModelCache.expiresAt <= Date.now()) {
-    const catalog = await listModels() as unknown as { data?: GatewayModel[]; models?: GatewayModel[] } | GatewayModel[];
-    const rows = Array.isArray(catalog) ? catalog : catalog.data ?? catalog.models ?? [];
+    const key = process.env["LOVABLE_API_KEY"]!.trim();
+    const response = await fetch("https://ai.gateway.lovable.dev/v1/models", {
+      headers: { Authorization: `Bearer ${key}`, "Lovable-API-Key": key, "X-Lovable-AIG-SDK": "fetch" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!response.ok) throw new Error(`تعذر قراءة كتالوج Lovable AI Gateway (HTTP ${response.status}).`);
+    const catalog = await response.json() as { data?: GatewayModel[]; models?: GatewayModel[] };
+    const rows = catalog.data ?? catalog.models ?? [];
     const eligible = rows
       .filter((model) => typeof model.id === "string" && model.id.length > 0
         && (model.supported_surfaces?.includes("responses") ?? /^(openai|google)\//.test(model.id))
