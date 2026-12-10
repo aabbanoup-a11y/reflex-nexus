@@ -1,5 +1,6 @@
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/runtime-client";
+import { ensureUserProfile } from "@/lib/profile";
 
 let guestSignIn: Promise<User> | null = null;
 
@@ -10,7 +11,10 @@ let guestSignIn: Promise<User> | null = null;
  */
 export async function ensureAppUser(): Promise<User> {
   const current = await supabase.auth.getUser();
-  if (!current.error && current.data.user) return current.data.user;
+  if (!current.error && current.data.user) {
+    await ensureUserProfile(current.data.user);
+    return current.data.user;
+  }
 
   if (!guestSignIn) {
     const pending = supabase.auth.signInAnonymously({
@@ -18,6 +22,7 @@ export async function ensureAppUser(): Promise<User> {
     }).then(({ data, error }) => {
       if (error) throw error;
       if (!data.user) throw new Error("لم يُنشأ مستخدم ضيف.");
+      await ensureUserProfile(data.user);
       return data.user;
     });
     guestSignIn = pending;
