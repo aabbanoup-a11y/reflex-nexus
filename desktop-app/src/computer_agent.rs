@@ -27,6 +27,13 @@ struct Session {
     tools: Vec<Value>,
 }
 
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 #[derive(Default)]
 pub struct ComputerAgentState {
     session: Mutex<Option<Session>>,
