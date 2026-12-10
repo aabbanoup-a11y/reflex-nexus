@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useAuth } from "@/hooks/useAuth";
+import { ensureAppUser } from "@/lib/guest-session";
 import { supabase } from "@/integrations/supabase/runtime-client";
 import { getUnifiedHistory } from "@/lib/unified-chat.functions";
 import { getMemoryState, setMemorySettings } from "@/lib/memory.functions";
@@ -69,7 +70,9 @@ export function UnifiedChat() {
   };
 
   async function uploadFiles(files: FileList | null) {
-    if (!files?.length || !user) return;
+    if (!files?.length) return;
+    const activeUser = user ?? await ensureAppUser().catch(() => null);
+    if (!activeUser) { setNotice("تعذر بدء جلسة آمنة لرفع المرفقات. أعد المحاولة بعد التأكد من اتصال الخدمة."); return; }
     if (pending.length + files.length > 10) { setNotice("يمكن إرفاق 10 ملفات كحد أقصى في الرسالة الواحدة؛ أرسلها على دفعات."); return; }
     setUploading(true); setNotice("");
     try {
@@ -79,7 +82,7 @@ export function UnifiedChat() {
         const supported = mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/") || mime === "application/pdf" || mime.startsWith("text/");
         if (!supported) { setNotice(`نوع الملف غير مدعوم: ${file.name}`); continue; }
         const ext = file.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "").slice(0, 10) || "bin";
-        const path = `u/${user.id}/${crypto.randomUUID()}.${ext}`;
+        const path = `u/${activeUser.id}/${crypto.randomUUID()}.${ext}`;
         const { error } = await supabase.storage.from("artifacts").upload(path, file, { contentType: mime, upsert: false });
         if (error) throw new Error(`تعذر رفع ${file.name}: ${error.message}`);
         setPending((current) => [...current, { path, mime, name: file.name, size: file.size }]);
@@ -95,6 +98,8 @@ export function UnifiedChat() {
   async function send() {
     const message = input.trim() || (pending.length ? "حلّل المرفقات المرفقة واشرح محتواها." : "");
     if (!message || busy || uploading) return;
+    const activeUser = user ?? (online ? await ensureAppUser().catch(() => null) : null);
+    if (online && !activeUser) { setNotice("تعذر بدء جلسة الضيف الآمنة؛ لم أرسل الرسالة إلى نموذج محلي بدلًا من السحابي."); return; }
     const selected = [...pending];
     if (selected.length > 10 || selected.reduce((sum, item) => sum + item.size, 0) > 12 * 1024 * 1024) { setNotice("حد المرفقات في الرسالة 10 ملفات وبإجمالي 12 ميجابايت حاليًا."); return; }
     const attachments = selected.map(({ path, mime, name }) => ({ path, mime, name }));
@@ -104,7 +109,7 @@ export function UnifiedChat() {
     const request = push("me", displayText);
     let localFallbackSucceeded = false;
     try {
-      if (!user || !online || runtime === "local") {
+      if (!activeUser || !online || runtime === "local") {
         if (attachments.length) throw new Error("تحليل المرفقات يحتاج اتصالًا سحابيًا حاليًا. احتفظت بالملفات المرفوعة ولم أرسلها إلى نموذج غير قادر على قراءتها.");
         const { runLocal } = await import("@/lib/local-llm");
         let answer = ""; let lastError = "";
@@ -147,7 +152,7 @@ export function UnifiedChat() {
       if (!terminal) throw new Error("انقطع الاتصال قبل وصول النتيجة؛ لا يعاد تنفيذ الطلب تلقائيًا.");
     } catch (error) {
       const cloudError = error instanceof Error ? error.message : "تعذر إكمال الرد";
-      if (user && online && runtime === "auto" && attachments.length === 0) {
+      if (activeUser && online && runtime === "auto" && attachments.length === 0) {
         try {
           const { runLocal } = await import("@/lib/local-llm");
           let answer = "";
@@ -178,7 +183,7 @@ export function UnifiedChat() {
       }
       if (selected.length) setPending((current) => [...selected, ...current]);
     } finally {
-      setBusy(""); if (user) await queryClient.invalidateQueries({ queryKey: ["unified-chat", user.id] });
+      setBusy(""); if (activeUser) await queryClient.invalidateQueries({ queryKey: ["unified-chat", activeUser.id] });
       if (online && !localFallbackSucceeded) setOptimistic([]);
     }
   }
@@ -209,7 +214,7 @@ export function UnifiedChat() {
       {pending.length > 0 && <div className="mb-2 flex flex-wrap gap-2">{pending.map((item) => <span key={item.path} className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs"><FileText className="size-3 text-primary" />{item.name}<button type="button" aria-label={`إزالة ${item.name}`} onClick={() => setPending((current) => current.filter((x) => x.path !== item.path))}><X className="size-3" /></button></span>)}</div>}
       <form className="sticky bottom-0 flex items-end gap-2 border-t border-border bg-background py-3" onSubmit={(event) => { event.preventDefault(); void send(); }}>
         <input ref={fileRef} type="file" multiple hidden accept="image/*,video/*,audio/*,application/pdf,text/plain" onChange={(event) => void uploadFiles(event.target.files)} />
-        <Button type="button" variant="outline" size="icon" className="size-12 shrink-0" aria-label="إرفاق صور وفيديو وملفات" title="إرفاق ملفات" disabled={!user || uploading || Boolean(busy)} onClick={() => fileRef.current?.click()}>{uploading ? <Loader2 className="size-5 animate-spin" /> : <Paperclip className="size-5" />}</Button>
+        <Button type="button" variant="outline" size="icon" className="size-12 shrink-0" aria-label="إرفاق صور وفيديو وملفات" title="إرفاق ملفات" disabled={uploading || Boolean(busy)} onClick={() => fileRef.current?.click()}>{uploading ? <Loader2 className="size-5 animate-spin" /> : <Paperclip className="size-5" />}</Button>
         <Textarea aria-label="رسالتك إلى AbanoubAI" placeholder="اكتب رسالتك أو أرفق ملفات..." value={input} disabled={busy !== ""} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} className="max-h-40 min-h-14 flex-1 resize-none" />
         <Button type="submit" size="icon" className="size-12 shrink-0" disabled={(!input.trim() && !pending.length) || Boolean(busy) || uploading} aria-label="إرسال الرسالة" title="إرسال"><Send className="size-5" /></Button>
       </form>
