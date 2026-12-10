@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { createMiddleware } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import type { Database } from "./types";
+import { resolvePublishableKey } from "../../../supabase/functions/agent-control/feature-policy";
 
 export const requireCloudAuth = createMiddleware({ type: "function" }).server(async ({ next }) => {
   const request = getRequest();
@@ -10,7 +11,7 @@ export const requireCloudAuth = createMiddleware({ type: "function" }).server(as
 
   const token = authorization.slice(7);
   const url = process.env["SUPABASE_URL"];
-  const key = process.env["SUPABASE_PUBLISHABLE_KEY"];
+  const key = resolvePublishableKey((name) => process.env[name]);
   if (!url || !key) throw new Error("Lovable Cloud connection is not configured");
 
   const userClient = createClient<Database>(url, key, {

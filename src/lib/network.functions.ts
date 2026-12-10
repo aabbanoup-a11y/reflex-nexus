@@ -43,10 +43,10 @@ export const createDailyReport = createServerFn({ method: "POST" })
     return data;
   });
 
-export const mergeRepo = createServerFn({ method: "POST" })
+export const createDraftRepoPR = createServerFn({ method: "POST" })
   .middleware([requireCloudAuth])
   .inputValidator((input: unknown) => z.object({ repo: z.enum(REPOS) }).parse(input))
   .handler(async ({ data }) => {
-    const n = await import("./network.server");
-    return { url: await n.ghMerge(data.repo) };
+    const network = await import("./network.server");
+    return network.ghCreateDraftPullRequest(data.repo);
   });

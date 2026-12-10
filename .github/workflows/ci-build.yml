@@ -4,13 +4,9 @@ on:
   push:
     branches:
       - "**"
-  pull_request:
-    branches:
-      - main
 
 permissions:
   contents: write
-  pull-requests: write
   actions: read
 
 concurrency:
@@ -30,6 +26,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Read-only Cloudflare agent status tests
+        run: npm run test:agent-status
       - name: Set up Bun for project tests
         uses: oven-sh/setup-bun@v2
         with:
@@ -38,6 +36,8 @@ jobs:
         run: npm run typecheck
       - name: Project unit tests
         run: npm test
+      - name: Chat endpoint security checks
+        run: npm run test:chat-security
       - name: Companion policy tests
         run: npm run test:companion
       - name: Offline planner tests
@@ -73,11 +73,25 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-      - name: Build installable debug APK
+      - name: Configure Gradle dependency cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Build installable debug APK (retry transient repository throttling)
         working-directory: android-companion
+        shell: bash
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon --stacktrace assembleDebug
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon --stacktrace --max-workers=2 testDebugUnitTest assembleDebug; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Gradle dependency resolution/build failed; retrying after backoff ($attempt/3)."
+              sleep $((attempt * 30))
+            fi
+          done
+          exit 1
       - name: Upload APK
         if: success()
         uses: actions/upload-artifact@v4
@@ -87,38 +101,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  autonomous-merge:
-    name: Merge tested update automatically
-    needs: [web, android]
-    if: success() && github.ref == 'refs/heads/agent-autonomous-integrations-20261112'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download installable APK
-        uses: actions/download-artifact@v4
-        with:
-          name: abanoubai-companion-debug-apk
-          path: release-assets
-      - name: Publish a permanent APK download release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          APK="$(find release-assets -type f -name '*.apk' | head -n 1)"
-          test -n "$APK"
-          gh release create "agent-build-${GITHUB_RUN_NUMBER}" "$APK" --repo "$GH_REPO" --target "$GITHUB_SHA" --title "AbanoubAI Android test build ${GITHUB_RUN_NUMBER}" --notes "Built from ${GITHUB_SHA}. Web tests, lint, web build, and Android APK build all passed."
-      - name: Create or reuse pull request and merge after successful tests
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          HEAD_BRANCH: ${{ github.ref_name }}
-        run: |
-          PR_NUMBER="$(gh pr view "$HEAD_BRANCH" --json number --jq .number 2>/dev/null || true)"
-          if [ -z "$PR_NUMBER" ]; then
-            PR_URL="$(gh pr create --base main --head "$HEAD_BRANCH" --title "AbanoubAI autonomous tested update" --body "Automated update. Web tests, lint, production build, and Android APK build all passed before merge.")"
-            PR_NUMBER="${PR_URL##*/}"
-          fi
-          gh pr ready "$PR_NUMBER" || true
-          gh pr merge "$PR_NUMBER" --squash --delete-branch
+  windows-desktop:
+    name: Windows offline desktop installer
+    uses: ./.github/workflows/windows-desktop.yml
 
   edge-functions:
     name: Supabase Edge Function type check
@@ -131,3 +116,5 @@ jobs:
           deno-version: v2.x
       - name: Type-check agent-control
         run: deno check --node-modules-dir=auto supabase/functions/agent-control/index.ts
+      - name: Test server-side feature policy
+        run: deno test --allow-env --allow-net supabase/functions/agent-control/feature-policy.test.ts

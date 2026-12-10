@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireCloudAuth } from "@/integrations/supabase/runtime-auth";
-import { normalizeCommand, commandToCompanion } from "@/core/command-protocol";
+import { normalizeCommand, commandToCompanion, requiresPhoneApproval } from "@/core/command-protocol";
 import { create_new_tool } from "@/core/tool-factory";
 
 const commandInput = z.object({ command: z.unknown() });
@@ -57,9 +57,9 @@ export const executeProductCommand = createServerFn({ method: "POST" })
         user_id: context.userId,
         kind: mapped.kind,
         payload: mapped.payload,
-        requires_approval: false,
-        status: "approved",
-        approved_at: new Date().toISOString(),
+        requires_approval: requiresPhoneApproval(mapped.kind),
+        status: requiresPhoneApproval(mapped.kind) ? "queued" : "approved",
+        ...(requiresPhoneApproval(mapped.kind) ? {} : { approved_at: new Date().toISOString() }),
       })
       .select("id,kind,status,created_at")
       .single();
@@ -73,8 +73,9 @@ export const createProductTool = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const toolName = data["toolName"];
     const code = data["code"];
+    if (data["deploy"]) throw new Error("DEPLOY_REQUIRES_EXPLICIT_OWNER_APPROVAL");
     const result = await create_new_tool(
-      { toolName, code, deploy: data["deploy"], repo: "aabbanoup-a11y/reflex-nexus" },
+      { toolName, code, deploy: false, repo: "aabbanoup-a11y/reflex-nexus" },
       `user:${context.userId}`,
     );
     // The generated Supabase types do not include the migration added in this commit.

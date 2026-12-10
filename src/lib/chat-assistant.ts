@@ -20,9 +20,9 @@ function youtubeQuery(prompt: string) {
 }
 
 /** يرسل أمرًا للهاتف إن كان مربوطًا؛ فشل الإرسال لا يمنع الرد المفيد للمستخدم. */
-export async function openYouTubeOnPhone(prompt: string, userId?: string) {
+export async function openYouTubeOnPhone(prompt: string) {
   try {
-    const { data: userData } = userId ? { data: { user: { id: userId } } } : await supabase.auth.getUser();
+    const { data: userData } = await supabase.auth.getUser();
     const uid = userData.user?.id;
     if (!uid) return false;
     const { data: device } = await supabase
@@ -40,9 +40,8 @@ export async function openYouTubeOnPhone(prompt: string, userId?: string) {
       user_id: uid,
       kind: "open_url",
       payload: { url },
-      requires_approval: false,
-      status: "approved",
-      approved_at: new Date().toISOString(),
+      requires_approval: true,
+      status: "queued",
     });
     return !error;
   } catch {
@@ -69,10 +68,12 @@ export async function localReply(prompt: string, history: ChatTurn[]): Promise<s
 }
 
 /** آخر طبقة مضمونة: لا ترمي خطأ للمستخدم، ولا تعيد رسالة عدم توفر عامة. */
-export async function assistantFallback(prompt: string, history: ChatTurn[], conversationId?: string, userId?: string) {
+export async function assistantFallback(prompt: string, history: ChatTurn[], conversationId?: string, _userId?: string) {
   if (isYouTubeRequest(prompt)) {
-    await openYouTubeOnPhone(prompt, userId);
-    return "تمام، هافتحلك اليوتيوب على الاغنية دي. لو عايز تحملها، دوس على زر Remote في السايدبار وافتح YouTube، او استخدم YouTube Music وحملها Offline من هناك.";
+    const queued = await openYouTubeOnPhone(prompt);
+    return queued
+      ? "تم إنشاء طلب فتح YouTube على الهاتف. سيظهر في قائمة الموافقات، ولن يُنفّذ قبل موافقتك."
+      : "لم أتمكن من إرسال طلب للهاتف. تحقق من تسجيل الدخول وربط جهاز Android أولًا.";
   }
   try {
     const text = await localReply(prompt, history);

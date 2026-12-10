@@ -1,0 +1,298 @@
+name: AbanoubAI Windows Offline Desktop
+on:
+  workflow_call:
+  push:
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: abanoubai-windows-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure llama.cpp CPU runtime
+        run: >
+          cmake -S android-companion/third_party/llama.cpp -B build/llama -A x64
+          -DGGML_NATIVE=OFF
+          -DGGML_OPENMP=OFF
+          -DGGML_CUDA=OFF
+          -DGGML_VULKAN=OFF
+          -DLLAMA_BUILD_SERVER=ON
+          -DLLAMA_BUILD_TESTS=OFF
+          -DLLAMA_BUILD_EXAMPLES=OFF
+          -DLLAMA_BUILD_TOOLS=ON
+          -DLLAMA_BUILD_COMMON=ON
+          -DLLAMA_BUILD_UI=ON
+          -DLLAMA_USE_PREBUILT_UI=OFF
+          -DBUILD_SHARED_LIBS=OFF
+          -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+      - name: Build llama-server
+        run: cmake --build build/llama --config Release --parallel 2
+      - name: Stage native runtime
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force desktop-app/binaries | Out-Null
+          $exe = Get-ChildItem -Path build/llama -Filter llama-server.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { throw "llama-server.exe was not produced" }
+          Copy-Item $exe.FullName desktop-app/binaries/llama-server.exe -Force
+          Get-Item desktop-app/binaries/llama-server.exe | Format-List Name,Length
+      - name: Build offline Whisper speech recognizer
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch v1.7.6 https://github.com/ggml-org/whisper.cpp.git build/whisper-src
+          cmake -S build/whisper-src -B build/whisper -A x64 -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_BUILD_SERVER=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          cmake --build build/whisper --config Release --target whisper-cli --parallel 2
+          New-Item -ItemType Directory -Force desktop-app/binaries | Out-Null
+          $exe = Get-ChildItem -Path build/whisper -Filter whisper-cli.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { throw "whisper-cli.exe was not produced" }
+          Copy-Item $exe.FullName desktop-app/binaries/whisper-cli.exe -Force
+          Get-Item desktop-app/binaries/whisper-cli.exe | Format-List Name,Length
+      - name: Bundle FFmpeg for offline video-audio extraction
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile build/ffmpeg.zip
+          Expand-Archive -Path build/ffmpeg.zip -DestinationPath build/ffmpeg -Force
+          $exe = Get-ChildItem build/ffmpeg -Filter ffmpeg.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { throw 'ffmpeg.exe was not found in downloaded archive' }
+          $target = 'desktop-app/binaries/ffmpeg'
+          New-Item -ItemType Directory -Force $target | Out-Null
+          Copy-Item "$($exe.Directory.FullName)\*" $target -Recurse -Force
+          if (-not (Test-Path "$target/ffmpeg.exe")) { throw 'Bundled FFmpeg executable missing after staging' }
+          Get-Item "$target/ffmpeg.exe" | Format-List Name,Length
+      - name: Bundle offline Arabic Piper speech synthesis
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri 'https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip' -OutFile build/piper.zip
+          Expand-Archive -Path build/piper.zip -DestinationPath build/piper -Force
+          $exe = Get-ChildItem build/piper -Filter piper.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { throw 'piper.exe was not found in release archive' }
+          $target = 'desktop-app/binaries/piper/runtime'
+          New-Item -ItemType Directory -Force $target | Out-Null
+          Copy-Item "$($exe.Directory.FullName)\*" $target -Recurse -Force
+          $voices = 'desktop-app/binaries/piper/voices'
+          New-Item -ItemType Directory -Force $voices | Out-Null
+          $base = 'https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ar/ar_JO/kareem/medium'
+          Invoke-WebRequest -Uri "$base/ar_JO-kareem-medium.onnx" -OutFile "$voices/ar_JO-kareem-medium.onnx"
+          $voiceHash = (Get-FileHash "$voices/ar_JO-kareem-medium.onnx" -Algorithm SHA256).Hash.ToLower()
+          if ($voiceHash -ne '9e95cab07b679da603bba17c4dec7ab3111320571964ee95c0379603c086491e') { throw 'Arabic Piper voice SHA-256 mismatch' }
+          Invoke-WebRequest -Uri "$base/ar_JO-kareem-medium.onnx.json" -OutFile "$voices/ar_JO-kareem-medium.onnx.json"
+          $piper = Get-ChildItem $target -Filter piper.exe -Recurse | Select-Object -First 1
+          if (-not $piper) { throw 'Bundled Piper executable missing after staging' }
+          if (-not (Test-Path "$target/espeak-ng-data")) { throw 'Piper espeak-ng-data is missing' }
+          $voiceModel = (Resolve-Path "$voices/ar_JO-kareem-medium.onnx").Path
+          $voiceConfig = (Resolve-Path "$voices/ar_JO-kareem-medium.onnx.json").Path
+          $ttsOutput = Join-Path $env:GITHUB_WORKSPACE 'build/arabic-tts-smoke.wav'
+          Push-Location $piper.DirectoryName
+          'هذا اختبار صوت عربي محلي من أبنوب ايه آي.' | & $piper.FullName --model $voiceModel --config $voiceConfig --output_file $ttsOutput
+          Pop-Location
+          if (-not (Test-Path 'build/arabic-tts-smoke.wav') -or (Get-Item 'build/arabic-tts-smoke.wav').Length -lt 10000) { throw 'Arabic Piper synthesis smoke test failed' }
+          Write-Host 'PASS Arabic offline speech synthesis'
+      - name: Bundle local Tesseract OCR with Arabic and English data
+        shell: pwsh
+        run: |
+          choco install tesseract --no-progress -y
+          $source = 'C:\Program Files\Tesseract-OCR'
+          if (-not (Test-Path "$source\tesseract.exe")) { throw 'Tesseract executable was not installed' }
+          $target = 'desktop-app/binaries/tesseract'
+          New-Item -ItemType Directory -Force $target | Out-Null
+          Copy-Item "$source\*" $target -Recurse -Force
+          Invoke-WebRequest -Uri 'https://github.com/tesseract-ocr/tessdata_fast/raw/main/ara.traineddata' -OutFile "$target/tessdata/ara.traineddata"
+          if (-not (Test-Path "$target/tessdata/eng.traineddata")) { throw 'English OCR data missing' }
+          Get-Item "$target/tesseract.exe","$target/tessdata/ara.traineddata" | Format-Table Name,Length
+      - name: Arabic speech round-trip smoke test (Piper TTS to Whisper STT)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin?download=true' -OutFile build/ggml-tiny.bin
+          $whisperBundle = 'desktop-app/binaries/whisper'
+          New-Item -ItemType Directory -Force $whisperBundle | Out-Null
+          Copy-Item 'build/ggml-tiny.bin' "$whisperBundle/ggml-tiny.bin" -Force
+          if ((Get-Item "$whisperBundle/ggml-tiny.bin").Length -lt 50000000) { throw 'Bundled Whisper model is incomplete' }
+          $whisper = Get-ChildItem build/whisper -Filter whisper-cli.exe -Recurse | Select-Object -First 1
+          if (-not $whisper) { throw 'whisper-cli.exe is missing' }
+          $transcript = & $whisper.FullName -m build/ggml-tiny.bin -f build/arabic-tts-smoke.wav -l ar -nt -np -t 2
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace(($transcript | Out-String))) { throw 'Arabic Whisper transcription smoke test failed' }
+          Write-Host "PASS Arabic speech round-trip transcript: $transcript"
+      - name: Smoke-test offline OCR and FFmpeg runtimes
+        shell: pwsh
+        run: |
+          $tess = 'desktop-app/binaries/tesseract/tesseract.exe'
+          $env:TESSDATA_PREFIX = (Resolve-Path 'desktop-app/binaries/tesseract/tessdata').Path
+          $langs = & $tess --list-langs 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "Tesseract language listing failed: $langs" }
+          if ($langs -notmatch 'ara' -or $langs -notmatch 'eng') { throw "Arabic and English Tesseract language packs are required: $langs" }
+          & desktop-app/binaries/ffmpeg/ffmpeg.exe -version | Select-Object -First 1
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg runtime smoke test failed' }
+          Add-Type -AssemblyName System.Drawing
+          $bitmap = [System.Drawing.Bitmap]::new(1000,180)
+          $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+          $graphics.Clear([System.Drawing.Color]::White)
+          $font = [System.Drawing.Font]::new('Arial',42)
+          $graphics.DrawString('ABANOUBAI OCR TEST',$font,[System.Drawing.Brushes]::Black,20,45)
+          $bitmap.Save('build/ocr-smoke.png',[System.Drawing.Imaging.ImageFormat]::Png)
+          $graphics.Dispose(); $bitmap.Dispose(); $font.Dispose()
+          $ocr = & $tess 'build/ocr-smoke.png' stdout -l eng --psm 6
+          if ($ocr -notmatch 'ABANOUBAI') { throw "OCR smoke test failed: $ocr" }
+          Write-Host 'PASS bundled OCR and FFmpeg runtimes'
+      - name: Download and smoke-test both local models concurrently on CPU
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build/models | Out-Null
+          $models = @(
+            @{ id="qwen-0.5b"; port=39281; url="https://huggingface.co/second-state/Qwen2.5-0.5B-Instruct-GGUF/resolve/fe598d5622c0990fbe85cfab3d02550fb3e6682d/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf?download=true"; file="build/models/qwen.gguf"; size=397807936 },
+            @{ id="llama-1b"; port=39282; url="https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/067b946cf014b7c697f3654f621d577a3e3afd1c/Llama-3.2-1B-Instruct-Q4_K_M.gguf?download=true"; file="build/models/llama.gguf"; size=807694464 }
+          )
+          foreach ($model in $models) {
+            Write-Host "Downloading $($model.id)"
+            Invoke-WebRequest -Uri $model.url -OutFile $model.file
+            if ((Get-Item $model.file).Length -ne $model.size) { throw "Unexpected model file size: $($model.id)" }
+          }
+          $bundleModels = 'desktop-app/binaries/models'
+          New-Item -ItemType Directory -Force $bundleModels | Out-Null
+          Copy-Item 'build/models/qwen.gguf' "$bundleModels/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf" -Force
+          Copy-Item 'build/models/llama.gguf' "$bundleModels/Llama-3.2-1B-Instruct-Q4_K_M.gguf" -Force
+          Write-Host 'Both local model weights staged for a self-contained offline installer.'
+          $servers = @()
+          try {
+            foreach ($model in $models) {
+              $args = @("--model",$model.file,"--host","127.0.0.1","--port",$model.port,"--ctx-size","512","--threads","2","--n-gpu-layers","0","--no-webui")
+              $servers += Start-Process -FilePath "desktop-app/binaries/llama-server.exe" -ArgumentList $args -PassThru -WindowStyle Hidden
+            }
+            foreach ($model in $models) {
+              $ready = $false
+              for ($i=0; $i -lt 180; $i++) {
+                Start-Sleep -Seconds 1
+                try { $null = Invoke-RestMethod -Uri "http://127.0.0.1:$($model.port)/health" -TimeoutSec 3; $ready = $true; break } catch {}
+                if (($servers | Where-Object { $_.HasExited }).Count -gt 0) { throw "A llama-server process exited while loading both models" }
+              }
+              if (-not $ready) { throw "Model server did not become ready: $($model.id)" }
+            }
+            foreach ($model in $models) {
+              $payload = @{ model="local-model"; messages=@(@{role="system";content="Reply briefly in Arabic."},@{role="user";content="اكتب كلمة جاهز فقط."}); temperature=0; max_tokens=24 } | ConvertTo-Json -Depth 6
+              $answer = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$($model.port)/v1/chat/completions" -ContentType "application/json" -Body $payload -TimeoutSec 180
+              $text = $answer.choices[0].message.content
+              if ([string]::IsNullOrWhiteSpace($text)) { throw "Empty generation from $($model.id)" }
+              Write-Host "PASS $($model.id) while both servers are running: $text"
+            }
+          } finally {
+            foreach ($server in $servers) { if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force } }
+          }
+      - name: Run desktop Rust unit tests
+        working-directory: desktop-app
+        run: cargo test
+      - name: Long-chat and failover runtime smoke tests
+        shell: pwsh
+        run: |
+          $models = @(
+            @{id='qwen';port=39281;file='build/models/qwen.gguf'},
+            @{id='llama';port=39282;file='build/models/llama.gguf'}
+          )
+          foreach ($model in $models) {
+            if (-not (Test-Path $model.file)) { throw "Model file missing for long-chat test: $($model.id)" }
+          }
+          $servers = @()
+          try {
+            foreach ($model in $models) {
+              $args = @("--model",$model.file,"--host","127.0.0.1","--port",$model.port,"--ctx-size","1024","--threads","2","--n-gpu-layers","0","--no-webui")
+              $servers += Start-Process -FilePath "desktop-app/binaries/llama-server.exe" -ArgumentList $args -PassThru -WindowStyle Hidden
+            }
+            foreach ($model in $models) {
+              $ready = $false
+              for ($i=0; $i -lt 180; $i++) {
+                Start-Sleep -Seconds 1
+                try { $null = Invoke-RestMethod -Uri "http://127.0.0.1:$($model.port)/health" -TimeoutSec 3; $ready = $true; break } catch {}
+                if (($servers | Where-Object { $_.HasExited }).Count -gt 0) { throw "A local engine exited before long-chat: $($model.id)" }
+              }
+              if (-not $ready) { throw "Local engine not ready for long-chat: $($model.id)" }
+            }
+            foreach ($model in $models) {
+              $history = [System.Collections.Generic.List[object]]::new()
+              $history.Add(@{role='system';content='Reply briefly in Arabic and retain context.'})
+              for ($turn=1; $turn -le 12; $turn++) {
+                $history.Add(@{role='user';content="الجولة $turn، اكتب تم ورقم الجولة."})
+                $body = @{model='local-model';messages=$history;temperature=0;max_tokens=32} | ConvertTo-Json -Depth 8
+                $result = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$($model.port)/v1/chat/completions" -ContentType 'application/json' -Body $body -TimeoutSec 180
+                if ([string]::IsNullOrWhiteSpace($result.choices[0].message.content)) { throw "Empty reply from $($model.id) at turn $turn" }
+                $history.Add(@{role='assistant';content=$result.choices[0].message.content})
+              }
+              Write-Host "PASS sustained 12-turn chat: $($model.id)"
+            }
+            # Shut down Qwen and verify that the independent Llama engine remains responsive.
+            $firstPid = (Get-NetTCPConnection -LocalPort 39281 -State Listen | Select-Object -First 1 -ExpandProperty OwningProcess)
+            if (-not $firstPid) { throw 'Could not identify the first model process for failover test' }
+            Stop-Process -Id $firstPid -Force
+            Start-Sleep -Seconds 2
+            $fallback = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:39282/v1/chat/completions' -ContentType 'application/json' -Body '{"model":"local-model","messages":[{"role":"user","content":"اكتب مستمر فقط."}],"max_tokens":24}' -TimeoutSec 180
+            if ([string]::IsNullOrWhiteSpace($fallback.choices[0].message.content)) { throw 'Peer failover smoke test failed' }
+            Write-Host 'PASS surviving local model after peer shutdown'
+          } finally {
+            foreach ($server in $servers) { if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force } }
+          }
+      - name: Smoke-test optional Qwen3 fallback model
+        shell: pwsh
+        run: |
+          $file = 'build/models/qwen3.gguf'
+          $url = 'https://huggingface.co/bartowski/Qwen_Qwen3-0.6B-GGUF/resolve/7bcae0bc7b0606f1e948f8cdb31b98a2c10635db/Qwen_Qwen3-0.6B-Q4_K_M.gguf?download=true'
+          Invoke-WebRequest -Uri $url -OutFile $file
+          if ((Get-Item $file).Length -ne 484220320) { throw 'Qwen3 file size mismatch' }
+          $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+          Write-Host "Qwen3 downloaded-file SHA-256: $hash"
+          $server = Start-Process -FilePath 'desktop-app/binaries/llama-server.exe' -ArgumentList @('--model',$file,'--host','127.0.0.1','--port','39283','--ctx-size','512','--threads','2','--n-gpu-layers','0','--no-webui','--jinja') -PassThru -WindowStyle Hidden
+          try {
+            $ready = $false
+            for ($i=0; $i -lt 180; $i++) {
+              Start-Sleep -Seconds 1
+              try { $null = Invoke-RestMethod -Uri 'http://127.0.0.1:39283/health' -TimeoutSec 3; $ready = $true; break } catch {}
+              if ($server.HasExited) { throw 'Qwen3 llama-server exited while loading' }
+            }
+            if (-not $ready) { throw 'Qwen3 did not become ready' }
+            $payload = @{model='local-model';messages=@(@{role='system';content='Reply briefly in Arabic. /no_think'},@{role='user';content='اكتب جاهز فقط.'});temperature=0;max_tokens=24} | ConvertTo-Json -Depth 6
+            $answer = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:39283/v1/chat/completions' -ContentType 'application/json' -Body $payload -TimeoutSec 180
+            if ([string]::IsNullOrWhiteSpace($answer.choices[0].message.content)) { throw 'Qwen3 returned an empty answer' }
+            Write-Host "PASS Qwen3 Arabic fallback smoke test: $($answer.choices[0].message.content)"
+          } finally {
+            if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
+          }
+      - name: Build frontend
+        working-directory: desktop-app
+        run: npm run build --prefix ui
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+      - name: Build Windows MSI and NSIS installer
+        working-directory: desktop-app
+        run: cargo tauri build --bundles msi,nsis
+      - name: Publish tagged Windows release
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            desktop-app/target/release/bundle/msi/*.msi
+            desktop-app/target/release/bundle/nsis/*.exe
+      - name: Upload Windows installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: abanoubai-windows-offline-installers
+          path: |
+            desktop-app/target/release/bundle/msi/*.msi
+            desktop-app/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 14

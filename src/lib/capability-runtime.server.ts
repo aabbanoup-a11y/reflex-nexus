@@ -8,6 +8,7 @@ import {
   type RiskClass,
 } from "@/core/capability-registry";
 import { expandSkill, AGENT_SKILLS } from "./agent-skills";
+import { requiresPhoneApproval } from "@/core/command-protocol";
 import { NET_MODELS, WORK_BRANCH } from "./models30";
 import * as network from "./network.server";
 
@@ -78,8 +79,7 @@ async function submitPhone(context: CapabilityContext, kind: string, payload: Re
     .order("last_seen_at", { ascending: false, nullsFirst: false }).limit(1).maybeSingle();
   if (deviceError) throw new Error(deviceError.message);
   if (!device) throw new Error("لا يوجد هاتف مربوط بهذا الحساب");
-  const sensitive = new Set(["open_url", "open_settings", "open_camera", "download_file", "speak", "listen", "type_text", "tap_text", "tap_id", "tap_description", "tap_coordinates", "long_press", "swipe", "scroll", "screenshot", "screen_text", "read_screen", "device_inventory", "app_inventory", "app_permissions", "notification_inventory", "file_inventory", "file_read", "open_file", "open_document", "batch", "workflow"]);
-  const approvalRequired = sensitive.has(kind);
+  const approvalRequired = requiresPhoneApproval(kind);
   const command = {
     device_id: device.id,
     user_id: context.userId,
@@ -195,16 +195,17 @@ capability({
 });
 
 capability({
-  id: "github.merge",
-  description: "يدمج فرع العمل بعد نجاح البناء فقط ويعيد commit الدمج الفعلي.",
+  id: "github.pull_request",
+  description: "ينشئ أو يعيد استخدام Pull Request بحالة Draft لفرع العمل؛ لا يدمج ولا ينشر.",
   inputSchema: z.object({ repo: z.string().min(3) }),
-  permissions: ["authenticated", "github:merge"],
-  risk: "destructive",
+  permissions: ["authenticated", "github:pull-request:create"],
+  risk: "sensitive",
   handler: async (input) => {
-    const result = await network.ghMerge(input.repo);
-    return verified(`تم الدمج بعد نجاح البناء: ${result.merge_commit_sha}`, "أكد GitHub عملية الدمج", { link: result.url });
+    const result = await network.ghCreateDraftPullRequest(input.repo);
+    return verified(`Draft PR #${result.number} جاهز للمراجعة`, `أكد GitHub الرابط: ${result.url}. لا يحدث دمج أو نشر.`, { link: result.url });
   },
 });
+
 
 capability({
   id: "cloudflare.read",
