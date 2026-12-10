@@ -248,7 +248,7 @@ fn sync_os_scheduled_task(id: i64, title: &str, due_at: i64, repeat_seconds: i64
     let time = parts.next().unwrap_or("");
     if date.is_empty() || time.is_empty() { return Err("صيغة موعد مهمة Windows غير صالحة".into()); }
     let safe_title = title.chars().filter(|c| !c.is_control() && *c != '"').take(120).collect::<String>();
-    let action = format!("msg.exe * \\"AbanoubAI reminder: {safe_title}\\"");
+    let action = format!("msg.exe * \"AbanoubAI reminder: {safe_title}\"");
     let mut args = vec!["/Create".to_string(), "/TN".into(), name, "/TR".into(), action, "/SD".into(), date.into(), "/ST".into(), time.into(), "/IT".into(), "/F".into()];
     if repeat_seconds == 0 {
         args.extend(["/SC".into(), "ONCE".into()]);
@@ -363,11 +363,14 @@ async fn ensure_server(app: &AppHandle, state: &RuntimeState, id: &str) -> Resul
     if !path.metadata().map(|m| m.len() == model.bytes).unwrap_or(false) {
         return Err(format!("نزّل نموذج {} أولًا من مدير النماذج", model.name));
     }
-    let mut children = state.children.lock().map_err(|e| e.to_string())?;
-    let exited = children.get_mut(id).map(|child| child.try_wait().map(|status| status.is_some()).unwrap_or(true)).unwrap_or(false);
-    if exited { children.remove(id); }
-    let running = children.contains_key(id);
-    drop(children);
+    let running = {
+        let mut children = state.children.lock().map_err(|e| e.to_string())?;
+        let exited = children.get_mut(id)
+            .map(|child| child.try_wait().map(|status| status.is_some()).unwrap_or(true))
+            .unwrap_or(false);
+        if exited { children.remove(id); }
+        children.contains_key(id)
+    };
     if !running {
         let exe = server_path(app)?;
         let mut command = Command::new(exe);
@@ -377,7 +380,10 @@ async fn ensure_server(app: &AppHandle, state: &RuntimeState, id: &str) -> Resul
         if id == "qwen3-0.6b" { command.arg("--jinja"); }
         let child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
             .spawn().map_err(|e| format!("تعذر تشغيل النموذج المحلي {}: {e}", model.name))?;
-        state.children.lock().map_err(|e| e.to_string())?.insert(id.to_string(), child);
+        {
+            let mut children = state.children.lock().map_err(|e| e.to_string())?;
+            children.insert(id.to_string(), child);
+        }
     }
     let client = Client::new();
     for _ in 0..60 {
@@ -423,9 +429,50 @@ fn local_round_converged(text: &str) -> bool {
     ["لا يوجد تعارض جوهري", "لا يوجد خلاف جوهري", "تم حسم الخلاف", "النقاط متوافقة", "لا حاجة لجولة إضافية", "لا توجد نقطة خلاف جوهرية"].iter().any(|x| text.contains(x))
 }
 
+fn save_local_assistant_message(
+    app: &AppHandle,
+    conversation_id: &str,
+    content: &str,
+    model_id: &str,
+) -> Result<(), String> {
+    let conn = db(app)?;
+    conn.execute(
+        "INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,?3)",
+        params![conversation_id, content, model_id],
+    ).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn persist_auto_memories(app: &AppHandle, items: Vec<String>) -> Result<(), String> {
+    let conn = db(app)?;
+    for item in items.into_iter().take(3) {
+        let value = item.trim();
+        if value.chars().count() < 12 || value.chars().count() > 300 || is_sensitive_memory(value) {
+            continue;
+        }
+        let exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM memories WHERE content=?1)",
+            [value],
+            |r| r.get(0),
+        ).unwrap_or(false);
+        if !exists {
+            conn.execute(
+                "INSERT INTO memories(content,source) VALUES(?1,'auto-model')",
+                [value],
+            ).map_err(|e| e.to_string())?;
+            conn.execute(
+                "INSERT INTO memory_search(content) VALUES(?1)",
+                [value],
+            ).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: String) -> Result<ChatReply, String> {
     if message.trim().is_empty() { return Err("اكتب رسالة أولًا".into()); }
+
     // Probe both engines independently before deciding how to answer.
     let qwen_ready = ensure_server(&app, &state, "qwen-0.5b").await.is_ok();
     let llama_ready = ensure_server(&app, &state, "llama-1b").await.is_ok();
@@ -433,56 +480,122 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
     if !qwen_ready && !llama_ready && !qwen3_ready {
         return Err("النماذج المحلية غير جاهزة. نزّل Qwen وLlama الأساسيين أو Qwen3 البديل الاختياري.".into());
     }
-    let mut conn = db(&app)?;
+
+    // Keep SQLite objects in a synchronous scope. rusqlite connections and statements
+    // are intentionally dropped before any model request is awaited.
     let conversation_id = "local-default";
-    conn.execute("INSERT OR IGNORE INTO conversations(id,title) VALUES(?1,?2)", params![conversation_id, message.chars().take(60).collect::<String>()]).map_err(|e| e.to_string())?;
-    conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'user',?2,'both-local')", params![conversation_id,message]).map_err(|e| e.to_string())?;
-    let mut history = Vec::<serde_json::Value>::new();
-    let mut stmt = conn.prepare("SELECT role,content FROM messages WHERE conversation_id=?1 ORDER BY id DESC LIMIT 12").map_err(|e| e.to_string())?;
-    let rows = stmt.query_map([conversation_id], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(|e| e.to_string())?;
-    for row in rows { let (role,content)=row.map_err(|e| e.to_string())?; history.push(serde_json::json!({"role":role,"content":content})); }
-    history.reverse();
-    let memories = {
-        let terms = message.split_whitespace().filter(|w| w.chars().count() > 1).take(8)
-            .map(|w| format!("\"{}\"*", w.replace('"', ""))).collect::<Vec<_>>().join(" OR ");
-        let mut found = Vec::<String>::new();
-        if !terms.is_empty() {
-            if let Ok(mut search) = conn.prepare("SELECT content FROM memory_search WHERE memory_search MATCH ?1 LIMIT 8") {
-                if let Ok(rows) = search.query_map([terms], |r| r.get::<_, String>(0)) {
-                    found.extend(rows.filter_map(Result::ok));
-                }
+    let (history, memories, user_turns) = {
+        let conn = db(&app)?;
+        conn.execute(
+            "INSERT OR IGNORE INTO conversations(id,title) VALUES(?1,?2)",
+            params![conversation_id, message.chars().take(60).collect::<String>()],
+        ).map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'user',?2,'both-local')",
+            params![conversation_id, message],
+        ).map_err(|e| e.to_string())?;
+
+        let mut history = Vec::<serde_json::Value>::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT role,content FROM messages WHERE conversation_id=?1 ORDER BY id DESC LIMIT 12",
+            ).map_err(|e| e.to_string())?;
+            let rows = stmt.query_map([conversation_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            }).map_err(|e| e.to_string())?;
+            for row in rows {
+                let (role, content) = row.map_err(|e| e.to_string())?;
+                history.push(serde_json::json!({"role": role, "content": content}));
             }
         }
-        if found.is_empty() {
-            let mut recent = conn.prepare("SELECT content FROM memories ORDER BY id DESC LIMIT 4").map_err(|e|e.to_string())?;
-            let rows = recent.query_map([], |r| r.get::<_,String>(0)).map_err(|e|e.to_string())?;
-            found.extend(rows.filter_map(Result::ok));
-        }
-        found.join("\n")
+        history.reverse();
+
+        let memories = {
+            let terms = message.split_whitespace()
+                .filter(|w| w.chars().count() > 1)
+                .take(8)
+                .map(|w| format!("\"{}\"*", w.replace('"', "")))
+                .collect::<Vec<_>>()
+                .join(" OR ");
+            let mut found = Vec::<String>::new();
+            if !terms.is_empty() {
+                if let Ok(mut search) = conn.prepare(
+                    "SELECT content FROM memory_search WHERE memory_search MATCH ?1 LIMIT 8",
+                ) {
+                    if let Ok(rows) = search.query_map([terms], |r| r.get::<_, String>(0)) {
+                        found.extend(rows.filter_map(Result::ok));
+                    }
+                }
+            }
+            if found.is_empty() {
+                let mut recent = conn.prepare(
+                    "SELECT content FROM memories ORDER BY id DESC LIMIT 4",
+                ).map_err(|e| e.to_string())?;
+                let rows = recent.query_map([], |r| r.get::<_, String>(0))
+                    .map_err(|e| e.to_string())?;
+                found.extend(rows.filter_map(Result::ok));
+            }
+            found.join("\n")
+        };
+
+        let user_turns: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM messages WHERE conversation_id=?1 AND role='user'",
+            [conversation_id],
+            |r| r.get(0),
+        ).map_err(|e| e.to_string())?;
+        (history, memories, user_turns)
     };
+
     let (specialist_role, reviewer_role) = local_task_roles(&message);
-    let system = format!("أنت مساعد AbanoubAI المحلي. أجب بالعربية بوضوح، ولا تكشف الأدوار المؤقتة أو أسماء المحركات. يمكن للنموذج تقمص أي تخصص وفق رسالة المستخدم؛ لا يوجد تخصص أو موظف ثابت لنموذج بعينه. لا تدّع تنفيذ أدوات أو اتصال بالإنترنت. استخدم الذكريات التالية عند صلتها بالسؤال: {memories}");
+    let system = format!(
+        "أنت مساعد AbanoubAI المحلي. أجب بالعربية بوضوح، ولا تكشف الأدوار المؤقتة أو أسماء المحركات. يمكن للنموذج تقمص أي تخصص وفق رسالة المستخدم؛ لا يوجد تخصص أو موظف ثابت لنموذج بعينه. لا تدّع تنفيذ أدوات أو اتصال بالإنترنت. استخدم الذكريات التالية عند صلتها بالسؤال: {memories}"
+    );
     let mut messages = vec![serde_json::json!({"role":"system","content":system})];
     messages.extend(history);
-    let user_turns: i64 = conn.query_row("SELECT COUNT(*) FROM messages WHERE conversation_id=?1 AND role='user'", [conversation_id], |r| r.get(0)).map_err(|e| e.to_string())?;
+
     if qwen3_ready && !qwen_ready && !llama_ready {
-        messages[0]["content"] = serde_json::json!(format!("{}\nدورك المؤقت لهذه الرسالة: {}. أجب مباشرة ولا تكشف الدور.", system, specialist_role));
+        messages[0]["content"] = serde_json::json!(format!(
+            "{}\nدورك المؤقت لهذه الرسالة: {}. أجب مباشرة ولا تكشف الدور.",
+            system, specialist_role
+        ));
         let answer = ask_local(QWEN3_PORT, &messages, 420).await?;
-        conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'qwen3-0.6b-fallback')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
+        save_local_assistant_message(&app, conversation_id, &answer, "qwen3-0.6b-fallback")?;
         record_activity(&app, "chat", "اكتملت المحادثة", "تم إكمال الرد باستخدام وضع التشغيل المحلي البديل.", "success");
-        return Ok(ChatReply{text:answer,model:"المساعد المحلي".into()});
+        return Ok(ChatReply { text: answer, model: "المساعد المحلي".into() });
     }
-    let (qwen_role, llama_role) = if user_turns % 2 == 0 { (&specialist_role, &reviewer_role) } else { (&reviewer_role, &specialist_role) };
+
+    let (qwen_role, llama_role) = if user_turns % 2 == 0 {
+        (&specialist_role, &reviewer_role)
+    } else {
+        (&reviewer_role, &specialist_role)
+    };
     let mut qwen_messages = messages.clone();
     let mut llama_messages = messages.clone();
-    qwen_messages[0]["content"] = serde_json::json!(format!("{}\nدورك المؤقت لهذه الرسالة: {}. قدّم تحليلًا مستقلًا، ولا تكشف الدور أو اسم النموذج.", system, qwen_role));
-    llama_messages[0]["content"] = serde_json::json!(format!("{}\nدورك المؤقت لهذه الرسالة: {}. قدّم تحليلًا مستقلًا، ولا تكشف الدور أو اسم النموذج.", system, llama_role));
+    qwen_messages[0]["content"] = serde_json::json!(format!(
+        "{}\nدورك المؤقت لهذه الرسالة: {}. قدّم تحليلًا مستقلًا، ولا تكشف الدور أو اسم النموذج.",
+        system, qwen_role
+    ));
+    llama_messages[0]["content"] = serde_json::json!(format!(
+        "{}\nدورك المؤقت لهذه الرسالة: {}. قدّم تحليلًا مستقلًا، ولا تكشف الدور أو اسم النموذج.",
+        system, llama_role
+    ));
+
     let (qwen_result, llama_result) = match (qwen_ready, llama_ready) {
-        (true, true) => tokio::join!(ask_local(QWEN_PORT, &qwen_messages, 220), ask_local(LLAMA_PORT, &llama_messages, 220)),
-        (true, false) => (ask_local(QWEN_PORT, &qwen_messages, 360).await, Err("المراجع الثاني غير متاح مؤقتًا".into())),
-        (false, true) => (Err("المحلل الأول غير متاح مؤقتًا".into()), ask_local(LLAMA_PORT, &llama_messages, 360).await),
+        (true, true) => tokio::join!(
+            ask_local(QWEN_PORT, &qwen_messages, 220),
+            ask_local(LLAMA_PORT, &llama_messages, 220)
+        ),
+        (true, false) => (
+            ask_local(QWEN_PORT, &qwen_messages, 360).await,
+            Err("المراجع الثاني غير متاح مؤقتًا".into()),
+        ),
+        (false, true) => (
+            Err("المحلل الأول غير متاح مؤقتًا".into()),
+            ask_local(LLAMA_PORT, &llama_messages, 360).await,
+        ),
         (false, false) => unreachable!(),
     };
+
     let qwen_text = qwen_result.unwrap_or_default();
     let llama_text = llama_result.unwrap_or_default();
     let both_answered = !qwen_text.is_empty() && !llama_text.is_empty();
@@ -490,64 +603,81 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
         stop_child(&state);
         if ensure_server(&app, &state, "qwen3-0.6b").await.is_ok() {
             let answer = ask_local(QWEN3_PORT, &messages, 420).await?;
-            conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'qwen3-0.6b-fallback')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
+            save_local_assistant_message(&app, conversation_id, &answer, "qwen3-0.6b-fallback")?;
             record_activity(&app, "chat", "اكتملت المحادثة", "تم استخدام المحرك المحلي الاحتياطي بعد تعذر المحركين الأساسيين.", "fallback");
-            return Ok(ChatReply{text:answer,model:"المساعد المحلي".into()});
+            return Ok(ChatReply { text: answer, model: "المساعد المحلي".into() });
         }
         record_activity(&app, "chat", "تعذر إكمال المحادثة", "فشل تشغيل المحركات المحلية والبديل الاحتياطي.", "failed");
         return Err("تعذر على النماذج المحلية إنتاج رد؛ لم ينجح البديل الاحتياطي أيضًا.".into());
     }
+
     if !both_answered {
         let answer = if !qwen_text.is_empty() { qwen_text.clone() } else { llama_text.clone() };
-        conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'local-failover')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
+        save_local_assistant_message(&app, conversation_id, &answer, "local-failover")?;
         record_activity(&app, "chat", "اكتملت المحادثة", "اكتمل الرد باستخدام محرك محلي واحد؛ لم تكتمل المراجعة الثنائية.", "fallback");
-        return Ok(ChatReply{text:answer,model:"المساعد المحلي".into()});
+        return Ok(ChatReply { text: answer, model: "المساعد المحلي".into() });
     }
+
     let specialist_port = if user_turns % 2 == 0 { QWEN_PORT } else { LLAMA_PORT };
     let reviewer_port = if specialist_port == QWEN_PORT { LLAMA_PORT } else { QWEN_PORT };
     let mut debate_log = vec![
-      format!("التحليل المستقل الأول: {qwen_text}"),
-      format!("التحليل المستقل الثاني: {llama_text}"),
+        format!("التحليل المستقل الأول: {qwen_text}"),
+        format!("التحليل المستقل الثاني: {llama_text}"),
     ];
     let max_rounds = if local_task_is_complex(&message) { 2 } else { 1 };
     let mut critic_port = reviewer_port;
+
     for round in 0..max_rounds {
         let prior = debate_log.join("\n\n");
         let challenge_messages = vec![
-          serde_json::json!({"role":"system","content":"أنت الآن الطرف المعارض في مناظرة داخلية مؤقتة. اختبر صحة الرأي الآخر، وابحث عن خطأ أو افتراض غير مثبت أو نقص مهم. لا تعارض لمجرد المعارضة؛ إذا لم تجد خلافًا جوهريًا فقل ذلك صراحة. لا تكشف أسماء النماذج أو الأدوار."}),
-          serde_json::json!({"role":"user","content":format!("الطلب: {message}\nالجولة: {}\nالمسودات السابقة:\n{prior}\nقدّم أقوى اعتراض محدد أو اذكر أنه لا يوجد تعارض جوهري.",round+1)})
+            serde_json::json!({"role":"system","content":"أنت الآن الطرف المعارض في مناظرة داخلية مؤقتة. اختبر صحة الرأي الآخر، وابحث عن خطأ أو افتراض غير مثبت أو نقص مهم. لا تعارض لمجرد المعارضة؛ إذا لم تجد خلافًا جوهريًا فقل ذلك صراحة. لا تكشف أسماء النماذج أو الأدوار."}),
+            serde_json::json!({"role":"user","content":format!("الطلب: {message}\nالجولة: {}\nالمسودات السابقة:\n{prior}\nقدّم أقوى اعتراض محدد أو اذكر أنه لا يوجد تعارض جوهري.", round + 1)})
         ];
-        let challenge = match ask_local(critic_port,&challenge_messages,if max_rounds>1 {180} else {130}).await {
+        let challenge = match ask_local(critic_port, &challenge_messages, if max_rounds > 1 { 180 } else { 130 }).await {
             Ok(value) => value,
-            Err(error) => { debate_log.push(format!("تعذر إكمال الاعتراض: {error}")); break; }
+            Err(error) => {
+                debate_log.push(format!("تعذر إكمال الاعتراض: {error}"));
+                break;
+            }
         };
-        debate_log.push(format!("اعتراض الجولة {}: {challenge}",round+1));
+        debate_log.push(format!("اعتراض الجولة {}: {challenge}", round + 1));
         if local_round_converged(&challenge) { break; }
+
         let defender_port = if critic_port == QWEN_PORT { LLAMA_PORT } else { QWEN_PORT };
         let rebuttal_messages = vec![
-          serde_json::json!({"role":"system","content":"أنت الآن الطرف المجيب عن الاعتراض في مناظرة داخلية مؤقتة. افحص الاعتراض بموضوعية، اقبل الصحيح منه، وصحح المسودة عند الحاجة. إذا بقي خلاف جوهري فحدده، ولا تدافع عن خطأ. لا تكشف أسماء النماذج أو الأدوار."}),
-          serde_json::json!({"role":"user","content":format!("الطلب: {message}\nالمسودات والاعتراض السابق:\n{}\nقدّم الرد المصحح، وحدد ما بقي غير محسوم.",debate_log.join("\n\n"))})
+            serde_json::json!({"role":"system","content":"أنت الآن الطرف المجيب عن الاعتراض في مناظرة داخلية مؤقتة. افحص الاعتراض بموضوعية، اقبل الصحيح منه، وصحح المسودة عند الحاجة. إذا بقي خلاف جوهري فحدده، ولا تدافع عن خطأ. لا تكشف أسماء النماذج أو الأدوار."}),
+            serde_json::json!({"role":"user","content":format!("الطلب: {message}\nالمسودات والاعتراض السابق:\n{}\nقدّم الرد المصحح، وحدد ما بقي غير محسوم.", debate_log.join("\n\n"))})
         ];
-        let rebuttal = match ask_local(defender_port,&rebuttal_messages,if max_rounds>1 {180} else {130}).await {
+        let rebuttal = match ask_local(defender_port, &rebuttal_messages, if max_rounds > 1 { 180 } else { 130 }).await {
             Ok(value) => value,
-            Err(error) => { debate_log.push(format!("تعذر إكمال الرد على الاعتراض: {error}")); break; }
+            Err(error) => {
+                debate_log.push(format!("تعذر إكمال الرد على الاعتراض: {error}"));
+                break;
+            }
         };
         debate_log.push(format!("الرد والتصحيح: {rebuttal}"));
         if local_round_converged(&rebuttal) { break; }
         critic_port = defender_port;
     }
+
     let synthesis = vec![
-      serde_json::json!({"role":"system","content":"أنت المراجع النهائي. اجمع التحليلين والاعتراضات والردود في إجابة واحدة دقيقة بالعربية. اعتمد ما ثبت، صحح ما ظهر خطؤه، وافصل الحقائق عن الافتراضات. لا تعرض أسماء النماذج أو الأدوار الداخلية أو سجل المناظرة. إذا بقي تعارض فاذكره بوضوح ولا تختلق توافقًا."}),
-      serde_json::json!({"role":"user","content":format!("سؤال المستخدم: {message}\n\nسجل المراجعة الداخلي:\n{}\n\nاكتب الإجابة النهائية فقط.",debate_log.join("\n\n"))})
+        serde_json::json!({"role":"system","content":"أنت المراجع النهائي. اجمع التحليلين والاعتراضات والردود في إجابة واحدة دقيقة بالعربية. اعتمد ما ثبت، صحح ما ظهر خطؤه، وافصل الحقائق عن الافتراضات. لا تعرض أسماء النماذج أو الأدوار الداخلية أو سجل المناظرة. إذا بقي تعارض فاذكره بوضوح ولا تختلق توافقًا."}),
+        serde_json::json!({"role":"user","content":format!("سؤال المستخدم: {message}\n\nسجل المراجعة الداخلي:\n{}\n\nاكتب الإجابة النهائية فقط.", debate_log.join("\n\n"))})
     ];
     // Alternate the final synthesis engine; neither local model owns a permanent job.
     let synthesis_port = if user_turns % 2 == 0 { LLAMA_PORT } else { QWEN_PORT };
     let answer = match ask_local(synthesis_port, &synthesis, 340).await {
         Ok(value) => value,
-        Err(_) => ask_local(if synthesis_port == QWEN_PORT { LLAMA_PORT } else { QWEN_PORT }, &synthesis, 340).await
-            .unwrap_or_else(|_| format!("تعذر التوليف النهائي الآلي. النتيجة تحتاج مراجعة: {}", debate_log.join("\n\n"))),
+        Err(_) => ask_local(
+            if synthesis_port == QWEN_PORT { LLAMA_PORT } else { QWEN_PORT },
+            &synthesis,
+            340,
+        ).await.unwrap_or_else(|_| format!(
+            "تعذر التوليف النهائي الآلي. النتيجة تحتاج مراجعة: {}",
+            debate_log.join("\n\n")
+        )),
     };
-    conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'qwen-0.5b+llama-1b')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
+    save_local_assistant_message(&app, conversation_id, &answer, "qwen-0.5b+llama-1b")?;
 
     // Extract only durable, non-sensitive facts explicitly stated by the user.
     // This updates local memory/retrieval; it does not train or modify model weights.
@@ -558,20 +688,11 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
     if let Ok(raw) = ask_local(if llama_ready { LLAMA_PORT } else { QWEN_PORT }, &memory_request, 180).await {
         let cleaned = raw.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
         if let Ok(items) = serde_json::from_str::<Vec<String>>(cleaned) {
-            for item in items.into_iter().take(3) {
-                let value = item.trim();
-                if value.chars().count() < 12 || value.chars().count() > 300 { continue; }
-                if is_sensitive_memory(value) { continue; }
-                let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM memories WHERE content=?1)",[value],|r|r.get(0)).unwrap_or(false);
-                if !exists {
-                    conn.execute("INSERT INTO memories(content,source) VALUES(?1,'auto-model')",[value]).map_err(|e|e.to_string())?;
-                    conn.execute("INSERT INTO memory_search(content) VALUES(?1)",[value]).map_err(|e|e.to_string())?;
-                }
-            }
+            persist_auto_memories(&app, items)?;
         }
     }
     record_activity(&app, "chat", "اكتملت المحادثة", "اكتملت مسودتان محليتان، ثم المراجعة والتوليف النهائي.", "success");
-    Ok(ChatReply{text:answer,model:"المساعد المحلي".into()})
+    Ok(ChatReply { text: answer, model: "المساعد المحلي".into() })
 }
 
 #[tauri::command]
