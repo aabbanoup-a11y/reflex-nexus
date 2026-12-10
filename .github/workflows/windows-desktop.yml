@@ -76,10 +76,9 @@ jobs:
             $proc.StandardInput.WriteLine('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"AbanoubAI-CI","version":"0.1.0"}}}')
             $proc.StandardInput.Flush()
             $init = $null
-            $deadline = [DateTime]::UtcNow.AddSeconds(30)
-            while ([DateTime]::UtcNow -lt $deadline -and -not $init) {
+            while (-not $init) {
               $read = $proc.StandardOutput.ReadLineAsync()
-              if (-not $read.Wait(2000)) { continue }
+              if (-not $read.Wait(30000)) { throw 'Timed out waiting for MCP initialize response' }
               $line = $read.Result
               if (-not $line) { continue }
               try { $msg = $line | ConvertFrom-Json } catch { continue }
@@ -90,10 +89,9 @@ jobs:
             $proc.StandardInput.WriteLine('{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}')
             $proc.StandardInput.Flush()
             $listing = $null
-            $deadline = [DateTime]::UtcNow.AddSeconds(30)
-            while ([DateTime]::UtcNow -lt $deadline -and -not $listing) {
+            while (-not $listing) {
               $read = $proc.StandardOutput.ReadLineAsync()
-              if (-not $read.Wait(2000)) { continue }
+              if (-not $read.Wait(30000)) { throw 'Timed out waiting for MCP tools/list response' }
               $line = $read.Result
               if (-not $line) { continue }
               try { $msg = $line | ConvertFrom-Json } catch { continue }
