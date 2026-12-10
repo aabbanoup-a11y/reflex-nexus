@@ -78,10 +78,11 @@ async function callLovableGateway(instructions: string, input: string, parts: Mo
         input: [{ role: "user", content: [{ type: "input_text", text: input }, ...media] }],
         max_output_tokens: 1800, reasoning: { effort: "low" } });
       let text = "";
-      for await (const event of stream) {
-        if (event.type === "response.output_text.delta") text += event.delta;
+      for await (const rawEvent of stream as AsyncIterable<unknown>) {
+        const event = rawEvent as { type?: string; delta?: string };
+        if (event.type === "response.output_text.delta" && typeof event.delta === "string") text += event.delta;
         if (event.type === "response.refusal.delta") throw new Error("رفضت خدمة النموذج هذا الطلب؛ لم يُعَد إرساله لنموذج آخر.");
-        if (String(event.type) === "response.failed" || event.type === "response.incomplete") throw new Error("لم يكتمل رد خدمة النموذج؛ لا يُعاد الطلب تلقائيًا.");
+        if (event.type === "response.failed" || event.type === "response.incomplete") throw new Error("لم يكتمل رد خدمة النموذج؛ لا يُعاد الطلب تلقائيًا.");
       }
       if (!text.trim()) throw new Error("لم تُرجع خدمة النموذج نصًا؛ لم يُعلن نجاح الطلب.");
       return text.trim();
