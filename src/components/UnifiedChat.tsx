@@ -174,6 +174,7 @@ export function UnifiedChat() {
         }
       } else {
         setNotice(cloudError);
+        if (!user) setInput(message);
       }
       if (selected.length) setPending((current) => [...selected, ...current]);
     } finally {
