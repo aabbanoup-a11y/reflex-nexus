@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: abanoubai-windows-desktop-${{ github.ref }}
+  group: abanoubai-windows-desktop-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
