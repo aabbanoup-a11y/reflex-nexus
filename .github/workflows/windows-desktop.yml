@@ -2,16 +2,12 @@ name: AbanoubAI Windows Offline Desktop
 on:
   workflow_call:
   push:
-    branches: ["windows-installer-fastbuild"]
     tags: ["desktop-v*"]
   workflow_dispatch:
 
 permissions:
   contents: write
 
-concurrency:
-  group: abanoubai-windows-desktop-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   windows-installer:
