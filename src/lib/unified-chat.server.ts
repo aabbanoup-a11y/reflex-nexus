@@ -44,7 +44,7 @@ async function callLovableGateway(instructions: string, input: string, parts: Mo
   for await (const event of stream) {
     if (event.type === "response.output_text.delta") text += event.delta;
     if (event.type === "response.refusal.delta") throw new Error("رفضت خدمة النموذج هذا الطلب؛ لم يُعَد إرساله لنموذج آخر.");
-    if (event.type === "response.failed" || event.type === "response.incomplete") throw new Error("لم يكتمل رد خدمة النموذج؛ لا يُعاد الطلب تلقائيًا.");
+    if (String(event.type) === "response.failed" || event.type === "response.incomplete") throw new Error("لم يكتمل رد خدمة النموذج؛ لا يُعاد الطلب تلقائيًا.");
   }
   if (!text.trim()) throw new Error("لم تُرجع خدمة النموذج نصًا؛ لم يُعلن نجاح الطلب.");
   return text.trim();
