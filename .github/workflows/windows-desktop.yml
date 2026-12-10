@@ -42,6 +42,7 @@ jobs:
           -DLLAMA_BUILD_TOOLS=ON
           -DLLAMA_BUILD_COMMON=ON
           -DLLAMA_BUILD_UI=OFF
+          -DLLAMA_USE_PREBUILT_UI=OFF
           -DBUILD_SHARED_LIBS=OFF
           -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
       - name: Build llama-server
