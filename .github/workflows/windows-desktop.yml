@@ -8,9 +8,6 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: abanoubai-windows-desktop-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   windows-installer:
@@ -41,12 +38,12 @@ jobs:
           -DLLAMA_BUILD_EXAMPLES=OFF
           -DLLAMA_BUILD_TOOLS=ON
           -DLLAMA_BUILD_COMMON=ON
-          -DLLAMA_BUILD_UI=ON
+          -DLLAMA_BUILD_UI=OFF
           -DLLAMA_USE_PREBUILT_UI=OFF
           -DBUILD_SHARED_LIBS=OFF
           -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
       - name: Build llama-server
-        run: cmake --build build/llama --config Release --parallel 2
+        run: cmake --build build/llama --config Release --target llama-server --parallel 2
       - name: Stage native runtime
         shell: pwsh
         run: |
@@ -195,6 +192,32 @@ jobs:
           } finally {
             foreach ($server in $servers) { if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force } }
           }
+      - name: Generate Windows application icon
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          New-Item -ItemType Directory -Force 'desktop-app/icons' | Out-Null
+          $bitmap = New-Object System.Drawing.Bitmap 256,256
+          $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+          $graphics.Clear([System.Drawing.Color]::FromArgb(12,12,12))
+          $font = New-Object System.Drawing.Font('Arial',150,[System.Drawing.FontStyle]::Bold,[System.Drawing.GraphicsUnit]::Pixel)
+          $brush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(212,175,55))
+          $format = New-Object System.Drawing.StringFormat
+          $format.Alignment = [System.Drawing.StringAlignment]::Center
+          $format.LineAlignment = [System.Drawing.StringAlignment]::Center
+          $graphics.DrawString('A',$font,$brush,(New-Object System.Drawing.RectangleF(0,0,256,256)),$format)
+          $handle = $bitmap.GetHicon()
+          $icon = [System.Drawing.Icon]::FromHandle($handle)
+          $stream = [System.IO.File]::Create('desktop-app/icons/icon.ico')
+          $icon.Save($stream)
+          $stream.Dispose()
+          $icon.Dispose()
+          $graphics.Dispose()
+          $bitmap.Dispose()
+          if ((Get-Item 'desktop-app/icons/icon.ico').Length -lt 1000) { throw 'Generated Windows icon is invalid' }
+      - name: Build frontend
+        working-directory: desktop-app
+        run: npm run build --prefix ui
       - name: Run desktop Rust unit tests
         working-directory: desktop-app
         run: cargo test
@@ -271,9 +294,6 @@ jobs:
           } finally {
             if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
           }
-      - name: Build frontend
-        working-directory: desktop-app
-        run: npm run build --prefix ui
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
       - name: Build Windows MSI and NSIS installer

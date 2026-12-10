@@ -26,13 +26,30 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
-    "resources": ["binaries/llama-server.exe", "binaries/whisper-cli.exe", "binaries/ffmpeg/ffmpeg.exe", {"src":"binaries/tesseract","target":"binaries/tesseract"}, "binaries/piper/**", "binaries/models/**", "binaries/whisper/**"],
+    "targets": [
+      "nsis",
+      "msi"
+    ],
+    "resources": [
+      "binaries/llama-server.exe",
+      "binaries/whisper-cli.exe",
+      "binaries/ffmpeg/ffmpeg.exe",
+      "binaries/tesseract/",
+      "binaries/piper/",
+      "binaries/models/",
+      "binaries/whisper/"
+    ],
     "windows": {
       "nsis": {
         "displayLanguageSelector": false,
-        "languages": ["Arabic", "English"]
+        "languages": [
+          "Arabic",
+          "English"
+        ]
       }
-    }
+    },
+    "icon": [
+      "icons/icon.ico"
+    ]
   }
 }
