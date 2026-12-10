@@ -19,7 +19,7 @@ const streamEvent = z.object({ type: z.enum(["progress", "result", "error"]), st
 const LOCAL_MODELS = ["local/Llama-3.2-1B-Instruct-q4f16_1-MLC", "local/Qwen2.5-0.5B-Instruct-q4f16_1-MLC"];
 
 export function UnifiedChat() {
-  const { user, ready, authError } = useAuth();
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const historyFn = useServerFn(getUnifiedHistory);
   const memoryFn = useServerFn(getMemoryState);
@@ -38,7 +38,7 @@ export function UnifiedChat() {
   const bottom = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const history = useQuery<Entry[]>({ queryKey: ["unified-chat", user?.id], enabled: Boolean(user && online), queryFn: async () => (await historyFn()) as Entry[], retry: false });
-  const entries: Entry[] = [...(online ? history.data ?? [] : localEntries), ...optimistic].filter((entry, index, all) => all.findIndex((other) => other.id === entry.id) === index);
+  const entries: Entry[] = [...(online && user ? history.data ?? [] : localEntries), ...optimistic].filter((entry, index, all) => all.findIndex((other) => other.id === entry.id) === index);
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine); update();
@@ -46,9 +46,12 @@ export function UnifiedChat() {
     return () => { window.removeEventListener("online", update); window.removeEventListener("offline", update); };
   }, []);
   useEffect(() => {
-    setOptimistic([]); setNotice(""); setLocalEntries([]);
+    setOptimistic([]);
+    setNotice("");
+    setLocalEntries([]);
+    const storageKey = `abanoubai-chat:${user?.id ?? "local"}`;
+    try { setLocalEntries(entriesSchema.parse(JSON.parse(localStorage.getItem(storageKey) ?? "[]"))); } catch { /* no valid local cache */ }
     if (!user) { queryClient.removeQueries({ queryKey: ["unified-chat"] }); return; }
-    try { setLocalEntries(entriesSchema.parse(JSON.parse(localStorage.getItem(`abanoubai-chat:${user.id}`) ?? "[]"))); } catch { /* no valid owner cache */ }
     const channel = supabase.channel(`unified-chat:${user.id}`).on("postgres_changes", { event: "INSERT", schema: "public", table: "network_messages", filter: `user_id=eq.${user.id}` }, () => void queryClient.invalidateQueries({ queryKey: ["unified-chat", user.id] })).subscribe();
     return () => { void supabase.removeChannel(channel); };
   }, [user?.id, queryClient]);
@@ -91,7 +94,7 @@ export function UnifiedChat() {
 
   async function send() {
     const message = input.trim() || (pending.length ? "حلّل المرفقات المرفقة واشرح محتواها." : "");
-    if (!message || busy || uploading || !user) return;
+    if (!message || busy || uploading) return;
     const selected = [...pending];
     if (selected.length > 10 || selected.reduce((sum, item) => sum + item.size, 0) > 12 * 1024 * 1024) { setNotice("حد المرفقات في الرسالة 10 ملفات وبإجمالي 12 ميجابايت حاليًا."); return; }
     const attachments = selected.map(({ path, mime, name }) => ({ path, mime, name }));
@@ -101,7 +104,7 @@ export function UnifiedChat() {
     const request = push("me", displayText);
     let localFallbackSucceeded = false;
     try {
-      if (!online || runtime === "local") {
+      if (!user || !online || runtime === "local") {
         if (attachments.length) throw new Error("تحليل المرفقات يحتاج اتصالًا سحابيًا حاليًا. احتفظت بالملفات المرفوعة ولم أرسلها إلى نموذج غير قادر على قراءتها.");
         const { runLocal } = await import("@/lib/local-llm");
         let answer = ""; let lastError = "";
@@ -112,8 +115,8 @@ export function UnifiedChat() {
         if (!answer) throw new Error(`${lastError}. النماذج المحلية في الويب تحتاج WebGPU وتنزيلًا أوليًا؛ لم تصل نتيجة محلية.`);
         const reply = push("AbanoubAI", answer);
         const cached = [...entries, request, reply].slice(-100);
-        setLocalEntries(cached); localStorage.setItem(`abanoubai-chat:${user.id}`, JSON.stringify(cached));
-        setNotice("رد محلي؛ لم تُنفذ أدوات سحابية. الرسائل محفوظة على هذا الجهاز فقط.");
+        setLocalEntries(cached); localStorage.setItem(`abanoubai-chat:${user?.id ?? "local"}`, JSON.stringify(cached));
+        setNotice("");
         return;
       }
       const { data } = await supabase.auth.getSession();
@@ -144,7 +147,7 @@ export function UnifiedChat() {
       if (!terminal) throw new Error("انقطع الاتصال قبل وصول النتيجة؛ لا يعاد تنفيذ الطلب تلقائيًا.");
     } catch (error) {
       const cloudError = error instanceof Error ? error.message : "تعذر إكمال الرد";
-      if (online && runtime === "auto" && attachments.length === 0) {
+      if (user && online && runtime === "auto" && attachments.length === 0) {
         try {
           const { runLocal } = await import("@/lib/local-llm");
           let answer = "";
@@ -174,7 +177,7 @@ export function UnifiedChat() {
       }
       if (selected.length) setPending((current) => [...selected, ...current]);
     } finally {
-      setBusy(""); await queryClient.invalidateQueries({ queryKey: ["unified-chat", user.id] });
+      setBusy(""); if (user) await queryClient.invalidateQueries({ queryKey: ["unified-chat", user.id] });
       if (online && !localFallbackSucceeded) setOptimistic([]);
     }
   }
@@ -201,13 +204,13 @@ export function UnifiedChat() {
       <div ref={bottom} />
     </section>
     {notice && <p role="status" className="mb-3 flex items-start gap-2 text-sm text-muted-foreground"><AlertCircle className="mt-0.5 size-4 shrink-0" />{notice}</p>}
-    {!user && ready ? <div className="border-t border-border py-4 text-center"><p role="alert" className="mx-auto max-w-xl text-sm text-muted-foreground">{authError ?? "جارٍ تجهيز جلسة الاستخدام."}</p><Button type="button" variant="outline" className="mt-2" onClick={() => window.location.reload()}>إعادة المحاولة</Button></div> : <>
+    <>
       {pending.length > 0 && <div className="mb-2 flex flex-wrap gap-2">{pending.map((item) => <span key={item.path} className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs"><FileText className="size-3 text-primary" />{item.name}<button type="button" aria-label={`إزالة ${item.name}`} onClick={() => setPending((current) => current.filter((x) => x.path !== item.path))}><X className="size-3" /></button></span>)}</div>}
       <form className="sticky bottom-0 flex items-end gap-2 border-t border-border bg-background py-3" onSubmit={(event) => { event.preventDefault(); void send(); }}>
         <input ref={fileRef} type="file" multiple hidden accept="image/*,video/*,audio/*,application/pdf,text/plain" onChange={(event) => void uploadFiles(event.target.files)} />
         <Button type="button" variant="outline" size="icon" className="size-12 shrink-0" aria-label="إرفاق صور وفيديو وملفات" title="إرفاق ملفات" disabled={!user || uploading || Boolean(busy)} onClick={() => fileRef.current?.click()}>{uploading ? <Loader2 className="size-5 animate-spin" /> : <Paperclip className="size-5" />}</Button>
-        <Textarea aria-label="رسالتك إلى AbanoubAI" placeholder="اكتب رسالتك أو أرفق ملفات..." value={input} disabled={!ready || busy !== ""} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} className="max-h-40 min-h-14 flex-1 resize-none" />
-        <Button type="submit" size="icon" className="size-12 shrink-0" disabled={(!input.trim() && !pending.length) || Boolean(busy) || uploading || !user} aria-label="إرسال الرسالة" title="إرسال"><Send className="size-5" /></Button>
+        <Textarea aria-label="رسالتك إلى AbanoubAI" placeholder="اكتب رسالتك أو أرفق ملفات..." value={input} disabled={busy !== ""} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} className="max-h-40 min-h-14 flex-1 resize-none" />
+        <Button type="submit" size="icon" className="size-12 shrink-0" disabled={(!input.trim() && !pending.length) || Boolean(busy) || uploading} aria-label="إرسال الرسالة" title="إرسال"><Send className="size-5" /></Button>
       </form>
     </>}
   </main>;
