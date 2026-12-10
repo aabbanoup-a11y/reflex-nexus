@@ -105,3 +105,7 @@ export function unknownCommand(command: AgentCommand): CommandResult {
     needsTool: true,
   };
 }
+
+
+const APPROVAL_REQUIRED_PHONE_KINDS = new Set(["type_text","tap_text","tap_id","tap_description","tap_coordinates","long_press","swipe","scroll","screenshot","screen_text","read_screen","download_file","open_file","open_document","open_settings","open_camera","open_url","speak","listen","device_inventory","app_inventory","app_permissions","notification_inventory","file_inventory","file_read","batch","workflow"]);
+export function requiresPhoneApproval(kind: string): boolean { return APPROVAL_REQUIRED_PHONE_KINDS.has(kind); }

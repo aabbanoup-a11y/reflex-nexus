@@ -64,7 +64,9 @@ function Agent() {
       const s = steps[i]!;
       log(`تنفيذ الخطوة ${i + 1}: ${s.title}`);
       try {
-        const r = await step({ data: { url, goal, scripts: steps.slice(0, i + 1).map((x) => x.script) } });
+        const approved = s.requiresApproval ? window.confirm(`هل توافق على فتح الرابط من نفس الموقع في الخطوة: ${s.title}؟`) : false;
+        if (s.requiresApproval && !approved) { log("تم إلغاء الخطوة التي تحتاج موافقة", "warn"); setStatus("stopped"); return; }
+        const r = await step({ data: { url, goal, step: s, approved } });
         if (stopRef.current) { log("تم الإيقاف بواسطتك", "warn"); setStatus("stopped"); return; }
         setShots((p) => [...p, { img: r.screenshot, caption: `بعد: ${s.title}` }]);
         log(r.observation, "ok");
@@ -88,7 +90,7 @@ function Agent() {
         <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold md:text-3xl">وكيل المتصفح السحابي</h1>
-            <p className="text-sm text-muted-foreground">يعمل على متصفح Cloudflare الحقيقي • ينفذ الخطة تلقائيًا مع زر إيقاف</p>
+            <p className="text-sm text-muted-foreground">يعمل على Chromium السحابي • يقرأ الصفحات ويطلب موافقتك قبل فتح أي رابط</p>
           </div>
           <Button variant="destructive" size="lg" onClick={stop} disabled={status === "idle" || status === "done" || status === "stopped"}>
             ■ إيقاف طارئ
@@ -110,7 +112,7 @@ function Agent() {
                 <li key={i} className={`rounded-md border p-2 text-sm ${i < done ? "opacity-60" : ""}`}>
                   <div className="flex items-center justify-between gap-2">
                     <span>{i < done ? "✓" : i + 1}. {s.title}</span>
-                    {s.sensitive && <span className="rounded bg-secondary px-2 py-0.5 text-xs">حساسة</span>}
+                    {s.requiresApproval && <span className="rounded bg-secondary px-2 py-0.5 text-xs">موافقة مطلوبة</span>}
                   </div>
                 </li>
               ))}

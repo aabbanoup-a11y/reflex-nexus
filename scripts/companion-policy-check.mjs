@@ -3,6 +3,8 @@ import fs from "node:fs";
 
 const companion = fs.readFileSync("src/routes/_authenticated/companion.tsx", "utf8");
 const runtime = fs.readFileSync("src/lib/capability-runtime.server.ts", "utf8");
+const commandProtocol = fs.readFileSync("src/core/command-protocol.ts", "utf8");
+const productAgent = fs.readFileSync("src/lib/product-agent.functions.ts", "utf8");
 const executor = fs.readFileSync("src/core/capability-executor.ts", "utf8");
 const migration = fs.readFileSync("supabase/migrations/20261002152000_companion_control_commands.sql", "utf8");
 const universalMigration = fs.readFileSync("supabase/migrations/20261007010000_companion_universal_commands.sql", "utf8");
@@ -10,7 +12,10 @@ const android = fs.readFileSync("android-companion/app/src/main/java/com/abanoub
 
 assert.match(companion, /const requiresApproval = supervisedKinds\.has\(kind\)/);
 assert.match(companion, /requires_approval: requiresApproval/);
-assert.match(runtime, /const approvalRequired = sensitive\.has\(kind\)/);
+assert.match(runtime, /const approvalRequired = requiresPhoneApproval\(kind\)/);
+assert.match(runtime, /requiresPhoneApproval/);
+assert.match(commandProtocol, /export function requiresPhoneApproval\(kind: string\)/);
+assert.match(productAgent, /requires_approval: requiresPhoneApproval\(mapped\.kind\)/);
 assert.match(runtime, /requires_approval: approvalRequired/);
 assert.match(runtime, /status: approvalRequired \? "queued" : "approved"/);
 assert.match(runtime, /id: "phone\.command"[\s\S]*?risk: "sensitive"/);
@@ -26,4 +31,4 @@ assert.match(universalMigration, /'batch'/);
 assert.match(universalMigration, /'file_inventory'/);
 assert.match(android, /setupItem/);
 assert.match(android, /ACTION_ACCESSIBILITY_SETTINGS/);
-console.log("companion auto-execution and YouTube search smoke test: PASS");
+console.log("companion approval and phone command safety checks: PASS");

@@ -1,13 +1,16 @@
 import { z } from "zod";
+import { attachmentSchema, MAX_CHAT_ATTACHMENTS } from "./chat-policy";
 
-export const ChatRequest = z.object({ id: z.string().uuid(), message: z.string().trim().min(1).max(12000) });
-export const TeamPlan = z.object({ experts: z.array(z.string()).max(3), review: z.boolean().default(false) });
-export type Expert = { id: string; department: string; job_title: string; ai_model: string | null };
+export const ChatAttachment = attachmentSchema;
+export type ChatAttachment = z.infer<typeof ChatAttachment>;
+export const ChatRequest = z.object({ id: z.string().uuid(), message: z.string().trim().min(1).max(12000), attachments: z.array(ChatAttachment).max(MAX_CHAT_ATTACHMENTS).default([]) });
+export const TeamPlan = z.object({ experts: z.array(z.string()).min(1).max(3), review: z.boolean().default(true), rounds: z.number().int().min(1).max(2).default(1) });
+export type Expert = { id: string; department: string; job_title: string };
 export type TeamResult = { text: string; experts: string[]; errors: string[]; reviewed: boolean };
 export type TeamDependencies = {
   plan: (request: string, roster: Expert[]) => Promise<unknown>;
-  ask: (expert: Expert, request: string) => Promise<string>;
-  review: (request: string, responses: string[]) => Promise<string>;
+  ask: (expert: Expert, request: string, slot: number) => Promise<string>;
+  review: (request: string, responses: string[], round: number) => Promise<string>;
   synthesize: (request: string, responses: string[], errors: string[]) => Promise<string>;
   progress: (stage: string) => void;
 };
@@ -26,24 +29,31 @@ export function deduplicateResponses(responses: string[]) {
 export async function orchestrate(request: string, roster: Expert[], deps: TeamDependencies): Promise<TeamResult> {
   deps.progress("تحديد التخصصات المناسبة");
   const errors: string[] = [];
-  let selection: z.infer<typeof TeamPlan> = { experts: [], review: false };
+  let selection: z.infer<typeof TeamPlan> = { experts: [], review: false, rounds: 1 };
   if (roster.length) {
     selection = TeamPlan.parse(await deps.plan(request, roster));
     if (selection.experts.some((id) => !roster.some((expert) => expert.id === id))) throw new Error("خطة الفريق تضمنت موظفًا غير موجود أو غير مصرح به");
   } else errors.push("قراءة فريق الموظفين غير متاحة لهذا الحساب؛ أجاب المنسق دون ادعاء مشاركة الفريق.");
   const selected = [...new Set(selection.experts)].map((id) => roster.find((expert) => expert.id === id)).filter((expert): expert is Expert => Boolean(expert));
-  const responses: string[] = [];
-  for (const expert of selected) {
-    deps.progress(`تحليل ${expert.department} — ${expert.job_title}`);
-    try { responses.push(await deps.ask(expert, request)); }
-    catch { errors.push(`تعذر رد تخصص ${expert.department}`); }
-  }
-  let unique = deduplicateResponses(responses);
+  const drafted = await Promise.all(selected.map(async (expert, slot) => {
+    deps.progress("تحليل الطلب من زوايا مستقلة");
+    try { return await deps.ask(expert, request, slot); }
+    catch { errors.push("تعذر إكمال أحد التحليلات المتخصصة."); return ""; }
+  }));
+  let unique = deduplicateResponses(drafted);
   let reviewed = false;
   if (selection.review && unique.length > 1) {
-    deps.progress("مراجعة التعارضات");
-    try { unique = [...unique, await deps.review(request, unique)]; reviewed = true; }
-    catch { errors.push("لم تكتمل مراجعة التعارضات؛ لا تعتبر النتيجة مراجعة نهائيًا."); }
+    for (let round = 0; round < selection.rounds; round++) {
+      deps.progress("مقارنة الآراء واختبار الاعتراضات");
+      try {
+        const debate = await deps.review(request, unique, round);
+        if (debate.trim()) unique = deduplicateResponses([...unique, debate]);
+        reviewed = true;
+      } catch {
+        errors.push("لم تكتمل إحدى جولات المراجعة؛ قد تبقى نقاط غير محسومة.");
+        break;
+      }
+    }
   }
   deps.progress("تجميع النتيجة الموحدة");
   const text = await deps.synthesize(request, unique, errors);
