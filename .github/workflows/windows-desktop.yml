@@ -219,6 +219,9 @@ jobs:
           $graphics.Dispose()
           $bitmap.Dispose()
           if ((Get-Item 'desktop-app/icons/icon.ico').Length -lt 1000) { throw 'Generated Windows icon is invalid' }
+      - name: Build frontend
+        working-directory: desktop-app
+        run: npm run build --prefix ui
       - name: Run desktop Rust unit tests
         working-directory: desktop-app
         run: cargo test
@@ -295,9 +298,6 @@ jobs:
           } finally {
             if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
           }
-      - name: Build frontend
-        working-directory: desktop-app
-        run: npm run build --prefix ui
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
       - name: Build Windows MSI and NSIS installer
