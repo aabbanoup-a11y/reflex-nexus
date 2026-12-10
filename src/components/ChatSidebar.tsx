@@ -18,7 +18,7 @@ export function ChatSidebar() {
       <nav className="flex-1 space-y-3 p-4"><Button variant="secondary" asChild className="w-full justify-start"><Link to="/" onClick={() => setOpen(false)}><MessageSquare className="size-4" />المحادثة</Link></Button>
         {access.data?.admin && <details className="pt-6 text-sm"><summary className="cursor-pointer text-muted-foreground">الإدارة الداخلية</summary><div className="mt-4 space-y-3"><Link to="/projects" className="block text-primary">الموظفون ومساحة العمل</Link><Link to="/history" className="block">سجل التنفيذ</Link><Link to="/scheduled" className="block">المهام المجدولة</Link><Link to="/paths-ui" className="block">القدرات والمسارات</Link><Link to="/companion" className="block">الأجهزة</Link><Link to="/plugins" className="block">التكاملات</Link><Link to="/library" className="block">المكتبة</Link><Link to="/images" className="block">المخرجات</Link></div></details>}
       </nav>
-      <div className="border-t border-sidebar-border p-4"><p className="truncate text-sm text-muted-foreground">{user?.email?.split("@")[0] || "جلسة استخدام نشطة"}</p></div>
+      <div className="border-t border-sidebar-border p-4"><p className="truncate text-sm text-muted-foreground">{user?.email?.split("@")[0] || "الوضع المحلي"}</p></div>
     </aside>
   </>;
 }
