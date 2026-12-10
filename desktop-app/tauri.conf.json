@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "identifier": "ai.abanoubai.companion",
   "build": {
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run build --prefix ui",
     "frontendDist": "ui/dist"
   },
   "app": {
@@ -26,12 +26,26 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
-    "resources": ["binaries/llama-server.exe", "binaries/whisper-cli.exe", "binaries/ffmpeg/ffmpeg.exe", "binaries/tesseract/**", "binaries/piper/**", "binaries/models/**", "binaries/whisper/**"],
+    "targets": [
+      "nsis",
+      "msi"
+    ],
+    "resources": [
+      "binaries/llama-server.exe",
+      "binaries/whisper-cli.exe",
+      "binaries/ffmpeg/ffmpeg.exe",
+      "binaries/tesseract/**",
+      "binaries/piper/**",
+      "binaries/models/**",
+      "binaries/whisper/**"
+    ],
     "windows": {
       "nsis": {
         "displayLanguageSelector": false,
-        "languages": ["Arabic", "English"]
+        "languages": [
+          "Arabic",
+          "English"
+        ]
       }
     }
   }
