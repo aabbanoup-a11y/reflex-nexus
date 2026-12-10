@@ -38,7 +38,7 @@ $("choose-model").onclick=()=>{$("models-panel").hidden=false;loadModels();};$("
 invoke("get_local_status").then(s=>{$("runtime-status").textContent="قاعدة SQLite جاهزة · ذكريات: "+s.memories+" · نماذج مثبتة: "+s.installed_models+"/"+(s.available_models||3)+" · محركات نشطة: "+(s.active_models||[]).length;if(s.whisper_model_installed){$("download-voice-model").textContent="نموذج الاستماع مثبت محليًا";$("download-voice-model").disabled=true;}}).catch(e=>$("runtime-status").textContent=String(e));
 
 
-function closePanels(){["models-panel","tasks-panel","memory-panel","activity-panel"].forEach(id=>$(id).hidden=true);}
+function closePanels(){["computer-panel","models-panel","tasks-panel","memory-panel","activity-panel"].forEach(id=>$(id).hidden=true);}
 async function loadMemories(){
  const host=$("memory-list");host.textContent="جارٍ تحميل الذكريات...";
  try{
