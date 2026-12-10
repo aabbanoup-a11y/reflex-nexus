@@ -5,7 +5,7 @@ import type { ChatAttachment } from "@/core/orchestrator";
 import type { RequestAuth } from "./request-auth.server";
 import { loadConsentedMemoryContext } from "./memory.functions";
 import { modelOrderForTask, rotateModelOrder, routeTask, type TaskTier } from "@/core/task-routing";
-import { GatewayError, streamResponse } from "@lovable.dev/ai-gateway";
+import { GatewayError, listModels, streamResponse } from "@lovable.dev/ai-gateway";
 import { CHAT_BUCKET, MAX_CHAT_BYTES, ownsAttachment, withModelFallback } from "@/core/chat-policy";
 
 type Progress = (stage: string) => void;
@@ -30,24 +30,62 @@ async function configuredModels(tier: TaskTier) {
   });
 }
 
-async function callLovableGateway(instructions: string, input: string, parts: ModelPart[]) {
+type GatewayModel = { id?: string; supported_surfaces?: string[]; modalities?: { output?: string[] } };
+let gatewayModelCache: { expiresAt: number; ids: string[] } | null = null;
+
+async function lovableGatewayModels(tier: TaskTier) {
+  if (!process.env["LOVABLE_API_KEY"]?.trim()) throw new Error("مفتاح Lovable AI Gateway غير مضبوط في بيئة الخادم.");
+  if (!gatewayModelCache || gatewayModelCache.expiresAt <= Date.now()) {
+    const catalog = await listModels() as unknown as { data?: GatewayModel[]; models?: GatewayModel[] } | GatewayModel[];
+    const rows = Array.isArray(catalog) ? catalog : catalog.data ?? catalog.models ?? [];
+    const eligible = rows
+      .filter((model) => typeof model.id === "string" && model.id.length > 0
+        && (model.supported_surfaces?.includes("responses") ?? /^(openai|google)\//.test(model.id))
+        && (model.modalities?.output?.includes("text") ?? true))
+      .map((model) => model.id!);
+    const safeFallbacks = ["openai/gpt-6-astra", "google/gemini-3.8-flash"];
+    const ids = [...new Set([...safeFallbacks.filter((id) => eligible.includes(id)), ...eligible])];
+    gatewayModelCache = { expiresAt: Date.now() + 5 * 60_000, ids: ids.length ? ids : safeFallbacks };
+  }
+  const ids = gatewayModelCache.ids;
+  const preferred = tier === "complex" || tier === "code" || tier === "complex-code"
+    ? ["openai/gpt-6-astra", "openai/gpt-6-luna", "google/gemini-3.1-pro-preview"]
+    : ["google/gemini-3.8-flash", "openai/gpt-6-astra", "openai/gpt-5.5"];
+  const ordered = [...preferred.filter((id) => ids.includes(id)), ...ids.filter((id) => !preferred.includes(id))];
+  return ordered.slice(0, 4);
+}
+
+async function callLovableGateway(instructions: string, input: string, parts: ModelPart[], tier: TaskTier, participantSlot: number) {
   if (parts.some((part) => part.kind === "file" && part.mime !== "application/pdf")) {
     throw new Error("تم إرفاق الملف، لكن تحليل الصوت أو الفيديو غير متاح عبر خدمة النماذج الحالية؛ لم يُحلّل محتواه.");
   }
   const media = parts.map((part) => part.kind === "image"
     ? { type: "input_image" as const, image_url: part.url, detail: "auto" as const }
     : { type: "input_file" as const, file_data: part.url, filename: part.name });
-  const stream = await streamResponse({ model: "openai/gpt-6-astra", instructions,
-    input: [{ role: "user", content: [{ type: "input_text", text: input }, ...media] }],
-    max_output_tokens: 1800, reasoning: { effort: "low" } });
-  let text = "";
-  for await (const event of stream) {
-    if (event.type === "response.output_text.delta") text += event.delta;
-    if (event.type === "response.refusal.delta") throw new Error("رفضت خدمة النموذج هذا الطلب؛ لم يُعَد إرساله لنموذج آخر.");
-    if (String(event.type) === "response.failed" || event.type === "response.incomplete") throw new Error("لم يكتمل رد خدمة النموذج؛ لا يُعاد الطلب تلقائيًا.");
+  const models = await lovableGatewayModels(tier);
+  const offset = ((Math.trunc(participantSlot) % models.length) + models.length) % models.length;
+  const ordered = [...models.slice(offset), ...models.slice(0, offset)];
+  let lastModelError: unknown;
+  for (const model of ordered) {
+    try {
+      const stream = await streamResponse({ model: model as never, instructions,
+        input: [{ role: "user", content: [{ type: "input_text", text: input }, ...media] }],
+        max_output_tokens: 1800, reasoning: { effort: "low" } });
+      let text = "";
+      for await (const event of stream) {
+        if (event.type === "response.output_text.delta") text += event.delta;
+        if (event.type === "response.refusal.delta") throw new Error("رفضت خدمة النموذج هذا الطلب؛ لم يُعَد إرساله لنموذج آخر.");
+        if (String(event.type) === "response.failed" || event.type === "response.incomplete") throw new Error("لم يكتمل رد خدمة النموذج؛ لا يُعاد الطلب تلقائيًا.");
+      }
+      if (!text.trim()) throw new Error("لم تُرجع خدمة النموذج نصًا؛ لم يُعلن نجاح الطلب.");
+      return text.trim();
+    } catch (error) {
+      lastModelError = error;
+      if (error instanceof GatewayError && (error.httpStatus === 400 || error.httpStatus === 404)) continue;
+      throw error;
+    }
   }
-  if (!text.trim()) throw new Error("لم تُرجع خدمة النموذج نصًا؛ لم يُعلن نجاح الطلب.");
-  return text.trim();
+  throw lastModelError instanceof Error ? lastModelError : new Error("لا يوجد نموذج نصي متاح في كتالوج Lovable AI Gateway.");
 }
 
 export async function modelText(
@@ -64,19 +102,35 @@ export async function modelText(
     audio: parts.some((part) => part.mime.startsWith("audio/")),
     video: parts.some((part) => part.mime.startsWith("video/")),
   });
+  let gatewayError: unknown;
+  try {
+    // Lovable Cloud is the primary model provider; external API keys are only a fallback.
+    return await callLovableGateway(instructions, input, parts, route, participantSlot);
+  } catch (error) {
+    gatewayError = error;
+  }
   const candidates = rotateModelOrder(await configuredModels(route), participantSlot);
   const { callModel } = await import("./network.server");
-  const answer = await withModelFallback(candidates, (model) => {
-    if (parts.some((part) => part.kind === "file" && !model.startsWith("google/")
-      && !(model.startsWith("anthropic/") && part.mime === "application/pdf"))) throw new Error("MODEL_MEDIA_UNSUPPORTED");
-    return callModel(model, instructions, [{ role: "user", content: input }], undefined, parts);
-  });
-  if (answer) return answer;
-  return callLovableGateway(instructions, input, parts);
+  try {
+    const answer = await withModelFallback(candidates, (model) => {
+      if (parts.some((part) => part.kind === "file" && !model.startsWith("google/")
+        && !(model.startsWith("anthropic/") && part.mime === "application/pdf"))) throw new Error("MODEL_MEDIA_UNSUPPORTED");
+      return callModel(model, instructions, [{ role: "user", content: input }], undefined, parts);
+    });
+    if (answer) return answer;
+  } catch (providerError) {
+    throw new AggregateError([gatewayError, providerError], "تعذر الرد من Lovable AI Gateway ومن موفري النماذج الاحتياطيين.");
+  }
+  throw gatewayError instanceof Error ? gatewayError : new Error("تعذر الرد من خدمة النماذج.");
 }
 
 export function diagnostic(error: unknown) {
-  if (error instanceof GatewayError) return `تعذر الرد من خدمة النماذج (${error.code}، HTTP ${error.httpStatus ?? "غير محدد"})؛ لم يُعد الطلب تلقائيًا. تحقق من توفر الخدمة ورصيدها.`;
+  if (error instanceof AggregateError) {
+    return error.errors.map((item) => item instanceof GatewayError
+      ? `Lovable Gateway: ${item.code} (HTTP ${item.httpStatus ?? "غير محدد"})`
+      : item instanceof Error ? item.message : String(item)).join(" | ").slice(0, 600);
+  }
+  if (error instanceof GatewayError) return `تعذر الرد من خدمة النماذج (${error.code}، HTTP ${error.httpStatus ?? "غير محدد"})؛ تحقق من رصيد Lovable AI Gateway وتوفر النماذج.`;
   return error instanceof Error ? error.message.slice(0, 600) : "تعذر إكمال الرد؛ لم يُعلن نجاح المهمة.";
 }
 
