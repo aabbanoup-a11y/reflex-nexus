@@ -1169,7 +1169,7 @@ fn path_is_within(candidate: &str, root: &str) -> bool {
     };
     let candidate = normalize(candidate);
     let root = normalize(root);
-    candidate == root || candidate.strip_prefix(&root)
+    candidate == root || candidate.strip_prefix(root.as_str())
         .map(|rest| rest.starts_with('\\'))
         .unwrap_or(false)
 }
