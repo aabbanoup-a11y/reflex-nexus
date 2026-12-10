@@ -223,6 +223,9 @@ fn db(app: &AppHandle) -> Result<Connection, String> {
            id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,
            payload TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, synced_at TEXT
          );
+         CREATE TABLE IF NOT EXISTS computer_roots(
+           path TEXT PRIMARY KEY, label TEXT NOT NULL, approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+         );
          CREATE VIRTUAL TABLE IF NOT EXISTS memory_search USING fts5(content, tokenize='unicode61');"
     ).map_err(|e| e.to_string())?;
     Ok(conn)
@@ -1093,6 +1096,354 @@ async fn check_updates(app: AppHandle) -> Result<serde_json::Value, String> {
     }))
 }
 
+
+
+#[derive(Serialize, Clone)]
+struct ComputerFolder {
+    name: String,
+    path: String,
+    is_default: bool,
+}
+
+#[derive(Serialize)]
+struct ComputerFileEntry {
+    name: String,
+    path: String,
+    is_dir: bool,
+    size: u64,
+    modified_unix: Option<u64>,
+}
+
+fn default_computer_folders() -> Vec<ComputerFolder> {
+    let Some(profile) = std::env::var_os("USERPROFILE").map(PathBuf::from) else {
+        return Vec::new();
+    };
+    [
+        ("Desktop", "سطح المكتب"),
+        ("Documents", "المستندات"),
+        ("Downloads", "التنزيلات"),
+        ("Pictures", "الصور"),
+        ("Music", "الموسيقى"),
+        ("Videos", "الفيديوهات"),
+    ]
+    .into_iter()
+    .filter_map(|(dir, label)| {
+        let path = profile.join(dir);
+        if path.is_dir() {
+            Some(ComputerFolder {
+                name: label.to_string(),
+                path: path.to_string_lossy().to_string(),
+                is_default: true,
+            })
+        } else {
+            None
+        }
+    })
+    .collect()
+}
+
+fn approved_computer_roots(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
+    let mut roots = default_computer_folders()
+        .into_iter()
+        .filter_map(|f| PathBuf::from(f.path).canonicalize().ok())
+        .collect::<Vec<_>>();
+    let conn = db(app)?;
+    let mut stmt = conn.prepare("SELECT path FROM computer_roots ORDER BY label")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+    for row in rows {
+        let raw = row.map_err(|e| e.to_string())?;
+        if let Ok(path) = PathBuf::from(raw).canonicalize() {
+            if path.is_dir() && !roots.contains(&path) {
+                roots.push(path);
+            }
+        }
+    }
+    Ok(roots)
+}
+
+fn path_is_within(candidate: &str, root: &str) -> bool {
+    let normalize = |value: &str| {
+        value.replace('/', "\\").trim_end_matches('\\').to_lowercase()
+    };
+    let candidate = normalize(candidate);
+    let root = normalize(root);
+    candidate == root || candidate.strip_prefix(root.as_str())
+        .map(|rest| rest.starts_with('\\'))
+        .unwrap_or(false)
+}
+
+fn validate_computer_path(app: &AppHandle, raw: &str) -> Result<PathBuf, String> {
+    if raw.trim().is_empty() {
+        return Err("مسار الملف أو المجلد فارغ.".into());
+    }
+    let canonical = PathBuf::from(raw).canonicalize()
+        .map_err(|_| "تعذر الوصول إلى المسار أو أنه لم يعد موجودًا.".to_string())?;
+    let canonical_text = canonical.to_string_lossy().to_string();
+    let roots = approved_computer_roots(app)?;
+    let allowed = roots.iter().any(|root| {
+        path_is_within(
+            &canonical_text,
+            &root.to_string_lossy(),
+        )
+    });
+    if !allowed {
+        return Err("هذا المسار غير مصرح به. اختر مجلدًا افتراضيًا أو أضفه أولًا من لوحة الكمبيوتر.".into());
+    }
+    Ok(canonical)
+}
+
+#[tauri::command]
+fn get_computer_overview(app: AppHandle) -> Result<serde_json::Value, String> {
+    #[cfg(windows)]
+    let inventory = {
+        // Read-only inventory: uninstall registry entries, Start Menu apps and
+        // visible application windows. No process is started, stopped or modified.
+        let script = r#"
+$ErrorActionPreference = 'SilentlyContinue'
+$keys = @(
+  'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+  'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+  'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+)
+$installed = @(
+  foreach ($key in $keys) {
+    Get-ItemProperty -Path $key -ErrorAction SilentlyContinue |
+      Where-Object { $_.DisplayName } |
+      ForEach-Object {
+        [PSCustomObject]@{
+          name = [string]$_.DisplayName
+          version = [string]$_.DisplayVersion
+          publisher = [string]$_.Publisher
+          source = 'Windows Registry'
+        }
+      }
+  }
+)
+$startApps = @(
+  Get-StartApps | ForEach-Object {
+    [PSCustomObject]@{
+      name = [string]$_.Name
+      app_id = [string]$_.AppID
+      source = 'Start Menu'
+    }
+  }
+)
+$running = @(
+  Get-Process |
+    Where-Object { $_.MainWindowTitle -and $_.Id -ne $PID } |
+    ForEach-Object {
+      [PSCustomObject]@{
+        name = [string]$_.ProcessName
+        window = [string]$_.MainWindowTitle
+        pid = [int]$_.Id
+      }
+    }
+)
+$result = [PSCustomObject]@{
+  installed_apps = @($installed | Sort-Object name -Unique)
+  start_apps = @($startApps | Sort-Object name -Unique)
+  running_apps = @($running | Sort-Object name)
+  operating_system = [string][Environment]::OSVersion.VersionString
+}
+$json = ConvertTo-Json -InputObject $result -Depth 5 -Compress
+[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json)))
+"#;
+        let mut command = Command::new("powershell.exe");
+        command.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+        let output = command.output()
+            .map_err(|e| format!("تعذر قراءة قائمة تطبيقات Windows: {e}"))?;
+        if !output.status.success() {
+            return Err("رفض Windows قراءة قائمة التطبيقات ضمن صلاحيات المستخدم الحالية.".into());
+        }
+        use base64::Engine;
+        let encoded = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let bytes = base64::engine::general_purpose::STANDARD.decode(encoded)
+            .map_err(|_| "تعذر فك نتيجة جرد تطبيقات Windows.".to_string())?;
+        serde_json::from_slice::<serde_json::Value>(&bytes)
+            .map_err(|e| format!("نتيجة جرد التطبيقات غير صالحة: {e}"))?
+    };
+    #[cfg(not(windows))]
+    let inventory = serde_json::json!({
+        "installed_apps": [],
+        "start_apps": [],
+        "running_apps": [],
+        "operating_system": std::env::consts::OS
+    });
+
+    let conn = db(&app)?;
+    let mut stmt = conn.prepare("SELECT label,path FROM computer_roots ORDER BY label")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    }).map_err(|e| e.to_string())?;
+    let mut folders = default_computer_folders();
+    for row in rows {
+        let (name, path) = row.map_err(|e| e.to_string())?;
+        if !folders.iter().any(|f| f.path.eq_ignore_ascii_case(&path)) {
+            folders.push(ComputerFolder { name, path, is_default: false });
+        }
+    }
+    Ok(serde_json::json!({
+        "computer_name": std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".into()),
+        "operating_system": inventory["operating_system"],
+        "installed_apps": inventory["installed_apps"],
+        "start_apps": inventory["start_apps"],
+        "running_apps": inventory["running_apps"],
+        "folders": folders,
+        "access_mode": "read-only"
+    }))
+}
+
+#[tauri::command]
+fn choose_computer_folder(app: AppHandle) -> Result<Option<ComputerFolder>, String> {
+    #[cfg(windows)]
+    {
+        // The user chooses the extra folder in the normal Windows account.
+        // The app does not request elevation and cannot silently broaden this grant.
+        let script = r#"
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+$dialog.Description = 'اختر مجلدًا تسمح لـ AbanoubAI بعرض ملفاته (قراءة فقط)'
+$dialog.ShowNewFolderButton = $false
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+  [Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($dialog.SelectedPath)))
+}
+"#;
+        let mut command = Command::new("powershell.exe");
+        command.args(["-NoProfile", "-STA", "-Command", script]);
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+        let output = command.output()
+            .map_err(|e| format!("تعذر فتح نافذة اختيار المجلد: {e}"))?;
+        if !output.status.success() {
+            return Err("تعذر فتح نافذة اختيار المجلد في Windows.".into());
+        }
+        use base64::Engine;
+        let encoded = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if encoded.is_empty() {
+            return Ok(None);
+        }
+        let bytes = base64::engine::general_purpose::STANDARD.decode(encoded)
+            .map_err(|_| "مسار المجلد المحدد غير صالح.".to_string())?;
+        let selected = String::from_utf8(bytes).map_err(|e| e.to_string())?;
+        let path = PathBuf::from(selected).canonicalize()
+            .map_err(|e| format!("تعذر اعتماد المجلد: {e}"))?;
+        if !path.is_dir() {
+            return Err("يجب اختيار مجلد وليس ملفًا.".into());
+        }
+        let path_text = path.to_string_lossy().to_string();
+        let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let conn = db(&app)?;
+        conn.execute(
+            "INSERT OR IGNORE INTO computer_roots(path,label) VALUES(?1,?2)",
+            params![path_text, name],
+        ).map_err(|e| e.to_string())?;
+        Ok(Some(ComputerFolder { name, path: path_text, is_default: false }))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Err("اختيار مجلدات الكمبيوتر مدعوم في نسخة Windows فقط.".into())
+    }
+}
+
+#[tauri::command]
+fn revoke_computer_folder(app: AppHandle, path: String) -> Result<(), String> {
+    let canonical = PathBuf::from(&path).canonicalize()
+        .map_err(|_| "المجلد لم يعد موجودًا.".to_string())?;
+    let canonical_text = canonical.to_string_lossy().to_string();
+    let conn = db(&app)?;
+    conn.execute("DELETE FROM computer_roots WHERE path=?1", [&canonical_text])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn list_computer_files(app: AppHandle, path: String) -> Result<Vec<ComputerFileEntry>, String> {
+    let folder = validate_computer_path(&app, &path)?;
+    if !folder.is_dir() {
+        return Err("المسار المحدد ليس مجلدًا.".into());
+    }
+    let mut items = Vec::new();
+    for item in fs::read_dir(&folder).map_err(|e| format!("تعذر قراءة المجلد: {e}"))? {
+        let item = item.map_err(|e| e.to_string())?;
+        let file_type = item.file_type().map_err(|e| e.to_string())?;
+        // Do not follow symbolic links or junctions outside the approved directory.
+        if file_type.is_symlink() {
+            continue;
+        }
+        let name = item.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let metadata = item.metadata().map_err(|e| e.to_string())?;
+        let modified_unix = metadata.modified().ok()
+            .and_then(|v| v.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs());
+        items.push(ComputerFileEntry {
+            name,
+            path: item.path().to_string_lossy().to_string(),
+            is_dir: file_type.is_dir(),
+            size: if file_type.is_file() { metadata.len() } else { 0 },
+            modified_unix,
+        });
+    }
+    items.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    Ok(items)
+}
+
+#[tauri::command]
+fn read_computer_text_file(app: AppHandle, path: String) -> Result<String, String> {
+    let file = validate_computer_path(&app, &path)?;
+    if !file.is_file() {
+        return Err("العنصر المحدد ليس ملفًا.".into());
+    }
+    let metadata = fs::metadata(&file).map_err(|e| e.to_string())?;
+    if metadata.len() > 1_000_000 {
+        return Err("الملف أكبر من 1 ميجابايت. اختر ملفًا أصغر أو أرفقه يدويًا.".into());
+    }
+    let extension = file.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+    let allowed = [
+        "txt", "md", "csv", "json", "log", "xml", "yaml", "yml", "toml", "ini",
+        "rs", "py", "js", "jsx", "ts", "tsx", "html", "css", "sql", "bat", "cmd", "ps1"
+    ];
+    if !allowed.contains(&extension.as_str()) {
+        return Err("هذا الإصدار يقرأ الملفات النصية الشائعة فقط؛ ملفات PDF وWord والصور تُرفق يدويًا من المحادثة.".into());
+    }
+    let content = fs::read_to_string(&file)
+        .map_err(|_| "تعذر قراءة الملف كنص UTF-8 صالح.".to_string())?;
+    Ok(content)
+}
+
+#[cfg(test)]
+mod computer_access_tests {
+    use super::path_is_within;
+
+    #[test]
+    fn approved_paths_are_limited_to_selected_root() {
+        assert!(path_is_within(
+            "C:\\Users\\Student\\Documents\\notes.txt",
+            "C:\\Users\\Student\\Documents"
+        ));
+        assert!(path_is_within(
+            "c:/users/student/documents",
+            "C:\\Users\\Student\\Documents\\"
+        ));
+        assert!(!path_is_within(
+            "C:\\Users\\Student\\Documents-old\\secrets.txt",
+            "C:\\Users\\Student\\Documents"
+        ));
+        assert!(!path_is_within(
+            "C:\\Windows\\System32",
+            "C:\\Users\\Student\\Documents"
+        ));
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -1117,7 +1468,7 @@ fn main() {
             Ok(())
         })
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates])
+        .invoke_handler(tauri::generate_handler![list_models,download_model,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
