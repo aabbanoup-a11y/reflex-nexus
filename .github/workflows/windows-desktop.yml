@@ -41,12 +41,11 @@ jobs:
           -DLLAMA_BUILD_EXAMPLES=OFF
           -DLLAMA_BUILD_TOOLS=ON
           -DLLAMA_BUILD_COMMON=ON
-          -DLLAMA_BUILD_UI=ON
-          -DLLAMA_USE_PREBUILT_UI=OFF
+          -DLLAMA_BUILD_UI=OFF
           -DBUILD_SHARED_LIBS=OFF
           -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
       - name: Build llama-server
-        run: cmake --build build/llama --config Release --parallel 2
+        run: cmake --build build/llama --config Release --target llama-server --parallel 2
       - name: Stage native runtime
         shell: pwsh
         run: |
