@@ -2,6 +2,7 @@ name: AbanoubAI Windows Offline Desktop
 on:
   workflow_call:
   push:
+    branches: ["windows-installer-fastbuild"]
     tags: ["desktop-v*"]
   workflow_dispatch:
 
