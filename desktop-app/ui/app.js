@@ -145,3 +145,128 @@ async function loadActivity(){
 }
 $("activity-nav").onclick=()=>{closePanels();$("activity-panel").hidden=false;loadActivity();};
 $("close-activity").onclick=()=>$("activity-panel").hidden=true;
+
+
+// Local Windows computer connection: automatic read-only inventory, user-approved
+// extra folders, and explicit file-to-chat selection. No remote upload or shell actions.
+let computerRootPath = "";
+let computerCurrentPath = "";
+let computerAppsCache = [];
+
+function computerCard(title, meta, actionLabel, action) {
+ const card=document.createElement("article");
+ card.className="computer-item";
+ const details=document.createElement("div");
+ const strong=document.createElement("strong");strong.textContent=title;
+ details.append(strong);
+ if(meta){const small=document.createElement("small");small.textContent=meta;details.append(small);}
+ card.append(details);
+ if(actionLabel){const button=document.createElement("button");button.textContent=actionLabel;button.onclick=action;card.append(button);}
+ return card;
+}
+async function loadComputerOverview(){
+ $("computer-summary").textContent="جارٍ الاتصال بحساب Windows الحالي وقراءة جرد التطبيقات...";
+ $("computer-apps").textContent="جارٍ تحميل التطبيقات...";
+ $("computer-running").textContent="جارٍ تحميل النوافذ المفتوحة...";
+ try{
+  const overview=await invoke("get_computer_overview");
+  $("computer-summary").textContent="متصل: "+overview.computer_name+" · "+overview.operating_system+" · صلاحية قراءة فقط · "+overview.installed_apps.length+" تطبيقًا مثبتًا · "+overview.running_apps.length+" تطبيقًا مفتوحًا";
+  computerAppsCache=[...(overview.installed_apps||[]),...(overview.start_apps||[])];
+  renderComputerApps($("computer-app-search").value);
+  $("computer-running").innerHTML="";
+  if(!overview.running_apps?.length){$("computer-running").textContent="لا توجد نوافذ تطبيقات مفتوحة يمكن عرضها.";}
+  else for(const app of overview.running_apps){
+   $("computer-running").append(computerCard(app.window||app.name,"العملية: "+app.name+" · PID "+app.pid,null,null));
+  }
+  $("computer-roots").innerHTML="";
+  for(const folder of overview.folders||[]){
+   $("computer-roots").append(computerCard(folder.name,folder.path,folder.is_default?"عرض الملفات":"عرض الملفات",()=>openComputerFolder(folder.path,folder.path)));
+   if(!folder.is_default){
+    const card=$("computer-roots").lastChild;
+    const revoke=document.createElement("button");revoke.textContent="إلغاء الإذن";revoke.onclick=async()=>{
+     if(!confirm("إلغاء صلاحية قراءة هذا المجلد؟"))return;
+     try{await invoke("revoke_computer_folder",{path:folder.path});if(computerRootPath===folder.path){computerRootPath="";computerCurrentPath="";$("computer-files").textContent="اختر مجلدًا لعرض ملفاته.";}await loadComputerOverview();}
+     catch(e){alert(String(e));}
+    };
+    card.append(revoke);
+   }
+  }
+  $("runtime-status").textContent="الكمبيوتر متصل محليًا · قراءة فقط · "+computerAppsCache.length+" تطبيقًا في الجرد.";
+ }catch(e){
+  $("computer-summary").textContent="تعذر جرد الكمبيوتر: "+String(e);
+  $("computer-apps").textContent="لم يتمكن التطبيق من قراءة سجل التطبيقات ضمن صلاحيات Windows الحالية.";
+  $("computer-running").textContent="";
+  $("runtime-status").textContent="تعذر الاتصال بجرد الكمبيوتر: "+String(e);
+ }
+}
+function renderComputerApps(query=""){
+ const host=$("computer-apps");host.innerHTML="";
+ const normalized=query.trim().toLowerCase();
+ const seen=new Set();
+ const apps=computerAppsCache.filter(app=>{
+  const name=(app.name||"").trim();
+  const key=name.toLowerCase();
+  if(!name||seen.has(key))return false;
+  seen.add(key);
+  return !normalized||[name,app.publisher,app.version,app.source].join(" ").toLowerCase().includes(normalized);
+ });
+ if(!apps.length){host.textContent="لا توجد تطبيقات مطابقة.";return;}
+ for(const app of apps){
+  host.append(computerCard(app.name,[app.version,app.publisher,app.source].filter(Boolean).join(" · "),null,null));
+ }
+}
+async function openComputerFolder(path,rootPath){
+ computerRootPath=rootPath||computerRootPath||path;
+ computerCurrentPath=path;
+ $("computer-current-path").textContent="المسار: "+path+" · جارٍ تحميل الملفات...";
+ $("computer-files").textContent="جارٍ قراءة أسماء الملفات...";
+ try{
+  const files=await invoke("list_computer_files",{path});
+  $("computer-current-path").textContent="المسار الحالي: "+path;
+  const host=$("computer-files");host.innerHTML="";
+  if(path.toLowerCase()!==computerRootPath.toLowerCase()){
+   const parent=path.replace(/[\\/]+$/,"").replace(/[\\/][^\\/]+$/,"");
+   if(parent&&parent.toLowerCase()!==path.toLowerCase()){
+    host.append(computerCard("… الرجوع للمجلد السابق",parent,"فتح",()=>openComputerFolder(parent,computerRootPath)));
+   }
+  }
+  if(!files.length){host.textContent="هذا المجلد فارغ أو لا يحتوي عناصر يمكن عرضها.";}
+  for(const item of files){
+   if(item.is_dir){
+    host.append(computerCard("📁 "+item.name,"مجلد", "فتح",()=>openComputerFolder(item.path,computerRootPath)));
+   }else{
+    const size=item.size<1024?item.size+" بايت":(item.size/1024).toFixed(1)+" كيلوبايت";
+    host.append(computerCard("📄 "+item.name,size,"إضافة للمحادثة",async()=>{
+     try{
+      const content=await invoke("read_computer_text_file",{path:item.path});
+      $("prompt").value=($("prompt").value.trim()?$("prompt").value.trim()+"\n\n":"")+"[ملف محلي: "+item.name+"]\n"+content;
+      closePanels();
+      $("prompt").focus();
+      $("runtime-status").textContent="تم تحميل الملف إلى مربع الرسالة محليًا. أرسل الرسالة عندما تكون جاهزًا.";
+     }catch(e){alert(String(e));}
+    }));
+   }
+  }
+  if($("computer-files").children.length===0)host.textContent="لا توجد ملفات قابلة للعرض.";
+ }catch(e){
+  $("computer-current-path").textContent="تعذر قراءة المسار المحدد.";
+  $("computer-files").textContent=String(e);
+ }
+}
+$("computer-nav").onclick=()=>{closePanels();$("computer-panel").hidden=false;loadComputerOverview();};
+$("close-computer").onclick=()=>$("computer-panel").hidden=true;
+$("computer-refresh").onclick=()=>loadComputerOverview();
+$("computer-add-folder").onclick=async()=>{
+ const button=$("computer-add-folder");button.disabled=true;button.textContent="افتح نافذة اختيار المجلد...";
+ try{
+  const folder=await invoke("choose_computer_folder");
+  if(folder){await loadComputerOverview();await openComputerFolder(folder.path,folder.path);}
+ }catch(e){alert(String(e));}
+ finally{button.disabled=false;button.textContent="إضافة مجلد";}
+};
+$("computer-app-search").addEventListener("input",e=>renderComputerApps(e.target.value));
+invoke("get_computer_overview").then(overview=>{
+ $("runtime-status").textContent="متصل بالكمبيوتر: "+overview.computer_name+" · قراءة فقط · التطبيقات: "+overview.installed_apps.length;
+}).catch(e=>{
+ $("runtime-status").textContent="وضع الجهاز المحلي جاهز؛ تعذر جرد الكمبيوتر تلقائيًا: "+String(e);
+});
