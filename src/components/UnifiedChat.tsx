@@ -168,7 +168,7 @@ export function UnifiedChat() {
             const reply = push("AbanoubAI", answer);
             const cached = [...entries, request, reply].slice(-100);
             setLocalEntries(cached);
-            localStorage.setItem(`abanoubai-chat:${user.id}`, JSON.stringify(cached));
+            localStorage.setItem(`abanoubai-chat:${activeUser.id}`, JSON.stringify(cached));
             setNotice(`تعذر النموذج السحابي؛ تم التحويل إلى ${modelUsed.includes("Qwen") ? "Qwen" : "Llama"} المحلي. لم تُنفذ أدوات سحابية.`);
             localFallbackSucceeded = true;
           } else {
