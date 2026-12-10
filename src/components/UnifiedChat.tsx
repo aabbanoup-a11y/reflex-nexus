@@ -20,7 +20,7 @@ const streamEvent = z.object({ type: z.enum(["progress", "result", "error"]), st
 const LOCAL_MODELS = ["local/Llama-3.2-1B-Instruct-q4f16_1-MLC", "local/Qwen2.5-0.5B-Instruct-q4f16_1-MLC"];
 
 export function UnifiedChat() {
-  const { user, ready } = useAuth();
+  const { user, ready, authError } = useAuth();
   const queryClient = useQueryClient();
   const historyFn = useServerFn(getUnifiedHistory);
   const memoryFn = useServerFn(getMemoryState);
@@ -202,7 +202,7 @@ export function UnifiedChat() {
       <div ref={bottom} />
     </section>
     {notice && <p role="status" className="mb-3 flex items-start gap-2 text-sm text-muted-foreground"><AlertCircle className="mt-0.5 size-4 shrink-0" />{notice}</p>}
-    {!user && ready ? <div className="border-t border-border py-4 text-center"><Button asChild><Link to="/auth">سجّل الدخول لبدء محادثتك</Link></Button></div> : <>
+    {!user && ready ? <div className="border-t border-border py-4 text-center"><p role="alert" className="mx-auto max-w-xl text-sm text-muted-foreground">{authError ?? "جارٍ تجهيز جلسة الاستخدام."}</p><Button asChild variant="link" className="mt-2"><Link to="/auth">استعادة حساب سابق</Link></Button></div> : <>
       {pending.length > 0 && <div className="mb-2 flex flex-wrap gap-2">{pending.map((item) => <span key={item.path} className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs"><FileText className="size-3 text-primary" />{item.name}<button type="button" aria-label={`إزالة ${item.name}`} onClick={() => setPending((current) => current.filter((x) => x.path !== item.path))}><X className="size-3" /></button></span>)}</div>}
       <form className="sticky bottom-0 flex items-end gap-2 border-t border-border bg-background py-3" onSubmit={(event) => { event.preventDefault(); void send(); }}>
         <input ref={fileRef} type="file" multiple hidden accept="image/*,video/*,audio/*,application/pdf,text/plain" onChange={(event) => void uploadFiles(event.target.files)} />

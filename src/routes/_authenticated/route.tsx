@@ -1,12 +1,17 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
-import { supabase } from "@/integrations/supabase/runtime-client";
+import { ensureAppUser } from "@/lib/guest-session";
 
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
   beforeLoad: async () => {
-    const { data, error } = await supabase.auth.getUser();
-    if (error || !data.user) throw redirect({ to: "/auth" });
-    return { user: data.user };
+    try {
+      const user = await ensureAppUser();
+      return { user };
+    } catch {
+      // The public chat explains when guest auth is disabled; do not force
+      // every route through an email/password login screen.
+      throw redirect({ to: "/" });
+    }
   },
   component: () => <Outlet />,
 });
