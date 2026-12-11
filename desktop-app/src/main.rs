@@ -745,6 +745,16 @@ fn delete_scheduled_task(app: AppHandle, id: i64) -> Result<(),String> {
 }
 
 
+const MAX_ACTIVITY_EVENTS: i64 = 500;
+
+// Bound the local event log so recurring reminders cannot grow the SQLite file forever.
+fn prune_activity_events(conn: &Connection) -> Result<usize, String> {
+    conn.execute(
+        "DELETE FROM activity_events WHERE id NOT IN (SELECT id FROM activity_events ORDER BY id DESC LIMIT ?1)",
+        [MAX_ACTIVITY_EVENTS],
+    ).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn record_activity(app: AppHandle, title: String, status: String, detail: Option<String>) -> Result<(), String> {
     let title = title.trim();
@@ -753,8 +763,10 @@ fn record_activity(app: AppHandle, title: String, status: String, detail: Option
         return Err("بيانات النشاط غير صالحة".into());
     }
     let detail = detail.unwrap_or_default();
-    db(&app)?.execute("INSERT INTO activity_events(title,status,detail) VALUES(?1,?2,?3)",
+    let conn = db(&app)?;
+    conn.execute("INSERT INTO activity_events(title,status,detail) VALUES(?1,?2,?3)",
         params![title,status,detail.chars().take(2000).collect::<String>()]).map_err(|e| e.to_string())?;
+    prune_activity_events(&conn)?;
     Ok(())
 }
 
@@ -834,6 +846,7 @@ fn dispatch_scheduled_tasks() -> Result<usize, String> {
             tx.execute("UPDATE scheduled_tasks SET enabled=0,last_fired=?1 WHERE id=?2", params![now,id]).map_err(|e| e.to_string())?;
         }
     }
+    prune_activity_events(&tx)?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(due.len())
 }
@@ -891,4 +904,45 @@ fn main() {
                 stop_child(&app_handle.state::<RuntimeState>());
             }
         });
+}
+
+
+#[cfg(test)]
+mod activity_retention_tests {
+    use super::*;
+
+    #[test]
+    fn activity_log_keeps_only_the_newest_500_events() {
+        let conn = Connection::open_in_memory().expect("in-memory SQLite");
+        conn.execute(
+            "CREATE TABLE activity_events(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+            [],
+        ).expect("create activity table");
+
+        for index in 0..505 {
+            conn.execute(
+                "INSERT INTO activity_events(title,status,detail) VALUES(?1,'ok','')",
+                [format!("event-{index}")],
+            ).expect("insert event");
+        }
+
+        assert_eq!(prune_activity_events(&conn).expect("prune events"), 5);
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM activity_events", [], |row| row.get(0)).expect("count events");
+        let oldest: String = conn.query_row("SELECT title FROM activity_events ORDER BY id ASC LIMIT 1", [], |row| row.get(0)).expect("oldest retained event");
+        let newest: String = conn.query_row("SELECT title FROM activity_events ORDER BY id DESC LIMIT 1", [], |row| row.get(0)).expect("newest retained event");
+
+        assert_eq!(count, MAX_ACTIVITY_EVENTS);
+        assert_eq!(oldest, "event-5");
+        assert_eq!(newest, "event-504");
+    }
+
+    #[test]
+    fn activity_retention_is_safe_for_an_empty_log() {
+        let conn = Connection::open_in_memory().expect("in-memory SQLite");
+        conn.execute(
+            "CREATE TABLE activity_events(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+            [],
+        ).expect("create activity table");
+        assert_eq!(prune_activity_events(&conn).expect("prune empty log"), 0);
+    }
 }
