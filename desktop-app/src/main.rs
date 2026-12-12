@@ -807,8 +807,6 @@ fn main() {
             let handle=app.handle().clone();
             if let Err(error)=seed_offline_assets(&handle) { eprintln!("Offline asset staging warning: {error}"); }
             if let Err(error)=db(&handle) { eprintln!("Local database initialization failed: {error}"); }
-            #[cfg(target_os = "windows")]
-            if let Err(error)=install_windows_scheduler(&handle) { eprintln!("Windows scheduler registration warning: {error}"); }
             if !cfg!(target_os = "windows") { std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(5));
                 let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_secs() as i64).unwrap_or(0);
