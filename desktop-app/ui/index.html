@@ -1,9 +1,43 @@
 <!doctype html>
-<html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AbanoubAI Companion</title><link rel="stylesheet" href="./styles.css"></head>
-<body><aside class="sidebar"><div class="brand"><span class="mark">A</span><div><b>AbanoubAI</b><small>Companion</small></div></div><button class="nav active">المحادثة</button><button class="nav" id="models-nav">النموذج المحلي</button><button class="nav" id="tasks-nav">المهام المجدولة</button><button class="nav" id="memory-nav">إدارة الذاكرة</button><button class="nav" id="activity-nav">مركز النشاط</button><div class="side-note">Qwen2.5 نموذج محلي واحد يعمل دون إنترنت بعد التنزيل.</div><div class="status"><i></i><span>وضع الجهاز المحلي</span></div></aside>
-<main><header><div><h1>المساعد الشخصي</h1><p>محادثة واحدة · نموذج محلي واحد · بياناتك محفوظة على الجهاز</p></div><div class="header-actions"><button class="update-btn" id="check-updates">فحص التحديثات</button><span class="pill" id="active-model">Qwen2.5</span></div></header>
-<section id="chat" class="chat"><div class="welcome"><div class="orb">A</div><h2>AbanoubAI المحلي</h2><p>مساعد محلي واحد للمحادثة والتعلّم وشرح المعلومات. نزّل النموذج مرة واحدة، ثم استخدمه دون إنترنت.</p><button class="primary" id="choose-model">تنزيل النموذج</button></div></section>
-<div class="composer"><input id="attachments" type="file" multiple accept=".txt,.md,.csv,.json,.log,.pdf,.docx,.wav,.mp3,.m4a,.aac,.ogg,.flac,.mp4,.mov,.mkv,.webm,.png,.jpg,.jpeg,.bmp,.tif,.tiff,text/*"><textarea id="prompt" rows="2" placeholder="اكتب أو تحدث..."></textarea><button id="voice" class="send secondary">🎙 ابدأ التحدث</button><button id="speak-answer" class="send secondary" disabled>🔊 اقرأ الرد</button><button class="send" id="send">إرسال</button></div>
-<section class="panel" id="models-panel" hidden><div class="panel-head"><div><h2>النماذج المحلية</h2><p>Qwen2.5 0.5B Instruct · يعمل محليًا بعد تنزيله.</p></div><button class="close" id="close-panel">×</button></div><div id="model-list"></div><div class="memory-box voice-box"><h3>الصوت المحلي</h3><p>نزّل نموذج Whisper مرة واحدة لتحويل كلامك إلى نص دون إنترنت. الرد الصوتي يستخدم محرك Piper عربيًا مدمجًا ويعمل دون اتصال.</p><button id="download-voice-model">تنزيل نموذج الاستماع الصوتي</button><label class="voice-toggle"><input type="checkbox" id="voice-auto" checked> اقرأ رد المساعد صوتيًا تلقائيًا</label><small>الصوت: عربي محلي (Piper · Kareem)</small></div><div class="memory-box"><h3>إضافة ذاكرة</h3><p>يمكنك مراجعة الذكريات وتعديلها وحذفها في لوحة إدارة الذاكرة.</p><textarea id="memory-input" rows="2" placeholder="معلومة تريد حفظها..."></textarea><button id="save-memory">حفظ في الذاكرة</button></div><p class="hint">هذا الإصدار يحلل النصوص فقط. تحليل الصور وPDF وWord والصوت والفيديو يحتاج نماذج/محولات محلية متعددة الوسائط لم تُدمج بعد.</p></section>
-<section class="panel" id="tasks-panel" hidden><div class="panel-head"><div><h2>المهام والتذكيرات المحلية</h2><p>يُعالج Windows Task Scheduler المواعيد كل دقيقة حتى بعد إغلاق الواجهة أو إعادة تشغيل الجهاز؛ وتظهر التذكيرات المسجلة عند فتح التطبيق. لا تنفذ أوامر نظام أو سكربتات.</p></div><button class="close" id="close-tasks">×</button></div><div class="task-form"><input id="task-title" maxlength="160" placeholder="عنوان التذكير"><input id="task-due" type="datetime-local"><select id="task-repeat"><option value="0">مرة واحدة</option><option value="3600">كل ساعة</option><option value="86400">يوميًا</option><option value="604800">أسبوعيًا</option></select><button id="task-create">إضافة تذكير</button></div><div id="task-list"></div></section><section class="panel" id="memory-panel" hidden><div class="panel-head"><div><h2>إدارة الذاكرة المحلية</h2><p>راجع المعلومات المحفوظة، وعدّلها أو احذفها أو صدّر نسخة احتياطية.</p></div><button class="close" id="close-memory">×</button></div><div class="task-form"><button id="export-memories">تصدير نسخة الذاكرة JSON</button><label class="file-import">استعادة نسخة <input id="import-memories" type="file" accept="application/json,.json"></label><label><input type="checkbox" id="replace-memories"> استبدال الذكريات الحالية عند الاستعادة</label></div><div id="memory-list"></div></section>
-<section class="panel" id="activity-panel" hidden><div class="panel-head"><div><h2>مركز النشاط</h2><p>سجل أحداث الجلسة ونتائج العمليات المحلية.</p></div><button class="close" id="close-activity">×</button></div><div id="activity-list" aria-live="polite"></div></section><footer><span id="runtime-status">قاعدة البيانات المحلية جاهزة عند أول تشغيل.</span><span>أسود × ذهبي · Offline-first</span></footer></main><script src="./app.js"></script></body></html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AbanoubAI</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main class="single-chat">
+    <header>
+      <div class="brand"><span class="mark">A</span><div><b>AbanoubAI</b><small>مساعدك المحلي</small></div></div>
+      <div class="header-actions">
+        <span class="pill">Qwen2.5 · محلي</span>
+        <button id="model-settings" class="update-btn">حالة النموذج</button>
+      </div>
+    </header>
+    <section id="chat" class="chat" aria-live="polite">
+      <div class="welcome">
+        <div class="orb">A</div>
+        <h2>ابدأ المحادثة</h2>
+        <p>نموذج محلي واحد يجيب عن رسائلك بالعربية والإنجليزية، ويساعدك في التعلم وشرح العلوم والتكنولوجيا.</p>
+      </div>
+    </section>
+    <div class="composer">
+      <textarea id="prompt" rows="2" placeholder="اكتب رسالتك هنا..." aria-label="رسالتك"></textarea>
+      <button class="send" id="send">إرسال</button>
+    </div>
+    <section class="panel model-status" id="model-panel" hidden>
+      <div class="panel-head">
+        <div><h2>النموذج المحلي</h2><p id="model-description">جارٍ فحص ملفات النموذج...</p></div>
+        <button class="close" id="close-model-panel">×</button>
+      </div>
+      <button id="download-model" class="primary">تنزيل النموذج</button>
+    </section>
+    <footer>
+      <span id="runtime-status">جارٍ تجهيز قاعدة البيانات المحلية...</span>
+      <span>يعمل دون إنترنت بعد التثبيت</span>
+    </footer>
+  </main>
+  <script src="./app.js"></script>
+</body>
+</html>
