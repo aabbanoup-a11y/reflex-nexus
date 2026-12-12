@@ -27,7 +27,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
-    "resources": ["binaries/llama-server.exe", "binaries/whisper-cli.exe", "binaries/ffmpeg.exe", "binaries/ffmpeg/**", "binaries/tesseract/**", "binaries/piper/**", "binaries/models/**", "binaries/whisper/**"],
+    "resources": ["binaries/llama-server.exe", "binaries/models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf"],
     "windows": {
       "nsis": {
         "displayLanguageSelector": false,
