@@ -3,3 +3,24 @@
 .voice-box{display:flex;flex-direction:column;align-items:flex-start;gap:9px}.voice-box p{margin:0;line-height:1.8}.voice-box select{background:#090907;border:1px solid var(--line);color:var(--text);border-radius:9px;padding:9px;max-width:100%;min-width:240px}.voice-toggle{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}.voice-toggle input{accent-color:var(--gold)}#voice{white-space:nowrap}#voice:disabled{opacity:.55}
 
 .task-form{display:grid;grid-template-columns:1.4fr 1fr .8fr auto;gap:9px;margin-bottom:18px}.task-form input,.task-form select{min-width:0;background:#090907;border:1px solid var(--line);border-radius:9px;color:var(--text);padding:10px;font:inherit}.task-form button,.memory-item button{background:#211b10;border:1px solid #6a4d1e;color:var(--gold);padding:9px 12px;border-radius:9px;cursor:pointer;margin:6px 6px 0 0}.memory-item{border:1px solid var(--line);border-radius:12px;padding:13px 15px;margin:10px 0;line-height:1.7}.memory-item p{margin:4px 0 8px;white-space:pre-wrap}.memory-item small{display:block;color:var(--muted);font-size:11px}@media(max-width:800px){.task-form{grid-template-columns:1fr 1fr}.task-form button{grid-column:1/-1}.composer input[type=file]{max-width:100px}}
+
+
+/* Single-window chat layout */
+body{display:block;grid-template-columns:none;height:100vh;overflow:hidden}
+.single-chat{height:100vh;max-width:1120px;margin:0 auto;padding:26px 34px 18px}
+.single-chat header{min-height:72px}
+.single-chat .brand{display:flex;align-items:center;gap:12px;margin:0}
+.single-chat .brand b{display:block;font-size:20px}
+.single-chat .brand small{display:block;color:var(--muted);font-size:11px;letter-spacing:0}
+.single-chat .header-actions{display:flex;align-items:center;gap:10px}
+.single-chat .chat{min-height:0}
+.single-chat .composer{margin-top:12px}
+.single-chat .composer textarea{min-height:48px}
+.single-chat footer{gap:14px;flex-wrap:wrap}
+.model-status{inset:105px 12% auto;max-height:65vh}
+@media(max-width:800px){
+  .single-chat{padding:16px 14px 12px}
+  .single-chat header{align-items:flex-start;gap:12px}
+  .single-chat .header-actions{flex-direction:column;align-items:flex-end}
+  .model-status{inset:90px 12px auto}
+}
