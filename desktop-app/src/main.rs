@@ -17,9 +17,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::{io::AsyncWriteExt, time::sleep};
 
 const QWEN_PORT: u16 = 39281;
-const LLAMA_PORT: u16 = 39282;
-const QWEN3_PORT: u16 = 39283;
-fn port_for(id: &str) -> Result<u16, String> { match id { "qwen-0.5b" => Ok(QWEN_PORT), "llama-1b" => Ok(LLAMA_PORT), "qwen3-0.6b" => Ok(QWEN3_PORT), _ => Err("النموذج غير معروف".into()) } }
+fn port_for(id: &str) -> Result<u16, String> { match id { "qwen-0.5b" => Ok(QWEN_PORT), _ => Err("النموذج غير معروف".into()) } }
 
 #[derive(Clone, Serialize)]
 struct ModelInfo {
@@ -43,7 +41,7 @@ struct ModelSpec {
     sha256: Option<&'static str>,
 }
 
-const MODELS: [ModelSpec; 3] = [
+const MODELS: [ModelSpec; 1] = [
     ModelSpec {
         id: "qwen-0.5b",
         name: "Qwen2.5 0.5B Instruct",
@@ -51,26 +49,6 @@ const MODELS: [ModelSpec; 3] = [
         bytes: 397_807_936,
         repo: "second-state/Qwen2.5-0.5B-Instruct-GGUF",
         revision: "fe598d5622c0990fbe85cfab3d02550fb3e6682d",
-        license: "Apache-2.0",
-        sha256: None,
-    },
-    ModelSpec {
-        id: "llama-1b",
-        name: "Llama 3.2 1B Instruct",
-        filename: "Llama-3.2-1B-Instruct-Q4_K_M.gguf",
-        bytes: 807_694_464,
-        repo: "bartowski/Llama-3.2-1B-Instruct-GGUF",
-        revision: "067b946cf014b7c697f3654f621d577a3e3afd1c",
-        license: "Llama 3.2 Community License",
-        sha256: None,
-    },
-    ModelSpec {
-        id: "qwen3-0.6b",
-        name: "Qwen3 0.6B Instruct — بديل اختياري",
-        filename: "Qwen_Qwen3-0.6B-Q4_K_M.gguf",
-        bytes: 484_220_320,
-        repo: "bartowski/Qwen_Qwen3-0.6B-GGUF",
-        revision: "7bcae0bc7b0606f1e948f8cdb31b98a2c10635db",
         license: "Apache-2.0",
         sha256: None,
     },
@@ -298,7 +276,6 @@ async fn ensure_server(app: &AppHandle, state: &RuntimeState, id: &str) -> Resul
         command.arg("--model").arg(&path).arg("--host").arg("127.0.0.1").arg("--port").arg(port.to_string())
             .arg("--ctx-size").arg("1024").arg("--threads").arg("2").arg("--threads-batch").arg("2")
             .arg("--n-gpu-layers").arg("0").arg("--no-webui");
-        if id == "qwen3-0.6b" { command.arg("--jinja"); }
         let child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
             .spawn().map_err(|e| format!("تعذر تشغيل النموذج المحلي {}: {e}", model.name))?;
         state.children.lock().map_err(|e| e.to_string())?.insert(id.to_string(), child);
@@ -326,76 +303,30 @@ async fn ask_local(port: u16, messages: &[serde_json::Value], max_tokens: u32) -
 #[tauri::command]
 async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: String) -> Result<ChatReply, String> {
     if message.trim().is_empty() { return Err("اكتب رسالة أولًا".into()); }
-    // Probe both engines independently before deciding how to answer.
-    let qwen_ready = ensure_server(&app, &state, "qwen-0.5b").await.is_ok();
-    let llama_ready = ensure_server(&app, &state, "llama-1b").await.is_ok();
-    let qwen3_ready = !qwen_ready && !llama_ready && ensure_server(&app, &state, "qwen3-0.6b").await.is_ok();
-    if !qwen_ready && !llama_ready && !qwen3_ready {
-        return Err("النماذج المحلية غير جاهزة. نزّل Qwen وLlama الأساسيين أو Qwen3 البديل الاختياري.".into());
-    }
+    ensure_server(&app, &state, "qwen-0.5b").await?;
     let mut conn = db(&app)?;
     let conversation_id = "local-default";
     conn.execute("INSERT OR IGNORE INTO conversations(id,title) VALUES(?1,?2)", params![conversation_id, message.chars().take(60).collect::<String>()]).map_err(|e| e.to_string())?;
-    conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'user',?2,'both-local')", params![conversation_id,message]).map_err(|e| e.to_string())?;
+    conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'user',?2,'qwen-0.5b')", params![conversation_id,message]).map_err(|e| e.to_string())?;
     let mut history = Vec::<serde_json::Value>::new();
     let mut stmt = conn.prepare("SELECT role,content FROM messages WHERE conversation_id=?1 ORDER BY id DESC LIMIT 12").map_err(|e| e.to_string())?;
     let rows = stmt.query_map([conversation_id], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(|e| e.to_string())?;
     for row in rows { let (role,content)=row.map_err(|e| e.to_string())?; history.push(serde_json::json!({"role":role,"content":content})); }
     history.reverse();
     let memories = search_memories_conn(&conn, &message, 8)?.join("\n");
-    let system = format!("أنت مساعد AbanoubAI المحلي. أجب بالعربية بوضوح. لا تدّع تنفيذ أدوات أو اتصال بالإنترنت. استخدم الذكريات التالية عند صلتها بالسؤال: {memories}");
+    let system = format!("أنت مساعد AbanoubAI المحلي. أجب بلغة المستخدم؛ إذا كتب بالإنجليزية فصحح أهم الأخطاء باختصار واشرحها عند الحاجة. ساعده في تعلم اللغة والعلوم والتكنولوجيا والمعلومات العامة. لا تدّع معرفة الأخبار أو الأحداث الحالية دون اتصال بالإنترنت. لا تدّع تنفيذ أدوات أو اتصال بالإنترنت. استخدم الذكريات التالية عند صلتها بالسؤال: {memories}");
     let mut messages = vec![serde_json::json!({"role":"system","content":system})];
     messages.extend(history);
-    if qwen3_ready && !qwen_ready && !llama_ready {
-        let answer = ask_local(QWEN3_PORT, &messages, 420).await?;
-        conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'qwen3-0.6b-fallback')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
-        return Ok(ChatReply{text:answer,model:"Qwen3 0.6B (بديل محلي)".into()});
-    }
-    let qwen_messages = messages.clone();
-    let llama_messages = messages.clone();
-    let (qwen_result, llama_result) = match (qwen_ready, llama_ready) {
-        (true, true) => tokio::join!(ask_local(QWEN_PORT, &qwen_messages, 220), ask_local(LLAMA_PORT, &llama_messages, 220)),
-        (true, false) => (ask_local(QWEN_PORT, &qwen_messages, 420).await, Err("Llama غير متاح مؤقتًا".into())),
-        (false, true) => (Err("Qwen غير متاح مؤقتًا".into()), ask_local(LLAMA_PORT, &llama_messages, 420).await),
-        (false, false) => unreachable!(),
-    };
-    let qwen_text = qwen_result.unwrap_or_default();
-    let llama_text = llama_result.unwrap_or_default();
-    let both_answered = !qwen_text.is_empty() && !llama_text.is_empty();
-    if qwen_text.is_empty() && llama_text.is_empty() {
-        stop_child(&state);
-        if ensure_server(&app, &state, "qwen3-0.6b").await.is_ok() {
-            let answer = ask_local(QWEN3_PORT, &messages, 420).await?;
-            conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'qwen3-0.6b-fallback')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
-            return Ok(ChatReply{text:answer,model:"Qwen3 0.6B (بديل محلي)".into()});
-        }
-        return Err("تعذر على النماذج المحلية إنتاج رد؛ لم ينجح البديل الاحتياطي أيضًا.".into());
-    }
-    if !both_answered {
-        let answer = if !qwen_text.is_empty() { qwen_text.clone() } else { llama_text.clone() };
-        conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'local-failover')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
-        return Ok(ChatReply{text:answer,model:"المحرك المحلي المتاح حاليًا (تحويل تلقائي مؤقت)".into()});
-    }
-    let synthesis = vec![
-      serde_json::json!({"role":"system","content":"أنت مرحلة المراجعة والتوليف داخل فريق AbanoubAI المحلي. لديك مسودتان مستقلتان؛ ادمجهما، افحص التناقضات، صحح الأخطاء، ولا تخترع حقائق. لا تذكر أسماء النماذج أو الأدوار للمستخدم. أجب بالعربية مباشرة."}),
-      serde_json::json!({"role":"user","content":format!("سؤال المستخدم: {message}\n\nمسودة Qwen:\n{qwen_text}\n\nمسودة Llama:\n{llama_text}\n\nاكتب إجابة موحدة دقيقة ومختصرة.")})
-    ];
-    let user_turns: i64 = conn.query_row("SELECT COUNT(*) FROM messages WHERE conversation_id=?1 AND role='user'", [conversation_id], |r| r.get(0)).map_err(|e| e.to_string())?;
-    // Both models draft every answer; alternate the synthesis pass so neither is a permanent primary.
-    let answer = if user_turns % 2 == 0 {
-        ask_local(QWEN_PORT, &synthesis, 420).await
-    } else {
-        ask_local(LLAMA_PORT, &synthesis, 420).await
-    }.unwrap_or_else(|_| format!("المسودتان المتفقتان/المختلفتان من النموذجين:\nQwen:\n{qwen_text}\n\nLlama:\n{llama_text}"));
-    conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'qwen-0.5b+llama-1b')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
+    let answer = ask_local(QWEN_PORT, &messages, 420).await?;
+    conn.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,'qwen-0.5b')",params![conversation_id,answer]).map_err(|e|e.to_string())?;
 
     // Extract only durable, non-sensitive facts explicitly stated by the user.
     // This updates local memory/retrieval; it does not train or modify model weights.
     let memory_request = vec![
-        serde_json::json!({"role":"system","content":"استخرج من رسالة المستخدم وحدها حقائق دائمة صرّح بها مباشرة وتفيد في تخصيص المساعدة لاحقًا، مثل تفضيلات التعلم أو أهداف ومعلومات المشروع الجاري. أخرج JSON array من strings فقط. لا تستنتج. لا تحفظ كلمات مرور أو مفاتيح أو بيانات اتصال أو معلومات صحية أو حساسة أو تفاصيل مؤقتة. إذا لا توجد حقيقة مناسبة أخرج []."}),
+        serde_json::json!({"role":"system","content":"استخرج من رسالة المستخدم وحدها حقائق دائمة صرّح بها مباشرة وتفيد في تخصيص المساعدة لاحقًا. أخرج JSON array من strings فقط. لا تستنتج. لا تحفظ كلمات مرور أو مفاتيح أو بيانات اتصال أو معلومات صحية أو حساسة أو تفاصيل مؤقتة. إذا لا توجد حقيقة مناسبة أخرج []."}),
         serde_json::json!({"role":"user","content":message})
     ];
-    if let Ok(raw) = ask_local(LLAMA_PORT, &memory_request, 180).await {
+    if let Ok(raw) = ask_local(QWEN_PORT, &memory_request, 180).await {
         let cleaned = raw.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
         if let Ok(items) = serde_json::from_str::<Vec<String>>(cleaned) {
             for item in items.into_iter().take(3) {
@@ -411,7 +342,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
             }
         }
     }
-    Ok(ChatReply{text:answer,model:"Qwen + Llama (collaborative)".into()})
+    Ok(ChatReply{text:answer,model:"Qwen2.5 0.5B Instruct (محلي)".into()})
 }
 
 #[tauri::command]
