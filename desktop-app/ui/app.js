@@ -6,6 +6,46 @@ let modelReady = false;
 let activeConversationId = null;
 let conversations = [];
 
+
+let activePage = "home";
+let pageHistory = ["home"];
+let pageHistoryIndex = 0;
+function setPage(page, record=true) {
+  if (!["home","computer"].includes(page)) return;
+  activePage=page;
+  $("home-page").hidden=page!=="home";
+  $("computer-page").hidden=page!=="computer";
+  document.querySelectorAll(".nav-item[data-page]").forEach(button=>button.classList.toggle("active",button.dataset.page===page));
+  if(record && pageHistory[pageHistoryIndex]!==page) {
+    pageHistory=pageHistory.slice(0,pageHistoryIndex+1);
+    pageHistory.push(page);
+    pageHistoryIndex=pageHistory.length-1;
+  }
+  $("nav-back").disabled=pageHistoryIndex<=0;
+  $("nav-forward").disabled=pageHistoryIndex>=pageHistory.length-1;
+  closeSidebar();
+}
+function movePageHistory(delta) {
+  const next=pageHistoryIndex+delta;
+  if(next<0||next>=pageHistory.length) return;
+  pageHistoryIndex=next;
+  setPage(pageHistory[next],false);
+}
+function openSidebar() {
+  $("app-sidebar").classList.add("open");
+  $("sidebar-backdrop").hidden=false;
+  $("sidebar-toggle").setAttribute("aria-expanded","true");
+}
+function closeSidebar() {
+  $("app-sidebar").classList.remove("open");
+  $("sidebar-backdrop").hidden=true;
+  $("sidebar-toggle").setAttribute("aria-expanded","false");
+}
+$("sidebar-toggle").addEventListener("click",()=> $("app-sidebar").classList.contains("open")?closeSidebar():openSidebar());
+$("sidebar-backdrop").addEventListener("click",closeSidebar);
+$("nav-back").addEventListener("click",()=>movePageHistory(-1));
+$("nav-forward").addEventListener("click",()=>movePageHistory(1));
+document.querySelectorAll(".nav-item[data-page]").forEach(button=>button.addEventListener("click",()=>setPage(button.dataset.page)));
 function bubble(role, content) {
   const item = document.createElement("article");
   item.className = "bubble " + (role === "user" ? "user" : "assistant");
@@ -149,6 +189,8 @@ async function initialize() {
     $("notice").textContent = "تأكد من تشغيل التطبيق بصورة صحيحة.";
   }
 }
+
+  setPage("home",false);
 
 listen("model-download-progress", (event) => {
   if (event.payload.id !== "qwen-0.5b") return;
