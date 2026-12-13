@@ -1449,6 +1449,116 @@ fn read_computer_text_file(app: AppHandle, path: String) -> Result<String, Strin
     Ok(content)
 }
 
+
+
+#[derive(Serialize)]
+struct ComputerSearchResult {
+    name: String,
+    path: String,
+    is_dir: bool,
+    size: u64,
+}
+
+fn log_computer_action(app: &AppHandle, title: &str, detail: &str, status: &str) {
+    if let Ok(conn) = db(app) {
+        let _ = conn.execute(
+            "INSERT INTO activity_events(kind,title,detail,status) VALUES('computer',?1,?2,?3)",
+            params![title, detail, status],
+        );
+    }
+}
+
+fn validate_new_computer_path(app: &AppHandle, raw: &str) -> Result<PathBuf, String> {
+    let candidate = PathBuf::from(raw);
+    let parent = candidate.parent().ok_or_else(|| "المسار الهدف غير صالح.".to_string())?;
+    let canonical_parent = parent.canonicalize()
+        .map_err(|_| "المجلد الهدف غير موجود أو لا يمكن الوصول إليه.".to_string())?;
+    let parent_text = canonical_parent.to_string_lossy().to_string();
+    let roots = approved_computer_roots(app)?;
+    if !roots.iter().any(|root| path_is_within(&parent_text, &root.to_string_lossy())) {
+        return Err("المجلد الهدف خارج المجلدات التي سمحت للتطبيق بالوصول إليها.".into());
+    }
+    let name = candidate.file_name().ok_or_else(|| "اسم الملف الهدف غير صالح.".to_string())?;
+    Ok(canonical_parent.join(name))
+}
+
+#[tauri::command]
+fn search_computer_files(app: AppHandle, path: String, query: String) -> Result<Vec<ComputerSearchResult>, String> {
+    let root = validate_computer_path(&app, &path)?;
+    if !root.is_dir() { return Err("مسار البحث ليس مجلدًا.".into()); }
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() { return Err("اكتب اسمًا أو جزءًا من اسم الملف للبحث.".into()); }
+    if needle.len() > 200 { return Err("عبارة البحث طويلة جدًا.".into()); }
+    let mut stack = vec![(root.clone(), 0usize)];
+    let mut found = Vec::new();
+    let mut visited = 0usize;
+    while let Some((folder, depth)) = stack.pop() {
+        if depth > 5 || found.len() >= 500 || visited >= 10000 { break; }
+        let entries = match fs::read_dir(&folder) { Ok(v) => v, Err(_) => continue };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited >= 10000 { break; }
+            let kind = match entry.file_type() { Ok(v) => v, Err(_) => continue };
+            if kind.is_symlink() { continue; }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.to_lowercase().contains(&needle) {
+                let metadata = match entry.metadata() { Ok(v) => v, Err(_) => continue };
+                found.push(ComputerSearchResult {
+                    name: name.clone(),
+                    path: entry.path().to_string_lossy().to_string(),
+                    is_dir: kind.is_dir(),
+                    size: if kind.is_file() { metadata.len() } else { 0 },
+                });
+                if found.len() >= 500 { break; }
+            }
+            if kind.is_dir() && depth < 5 && !name.starts_with('.') {
+                stack.push((entry.path(), depth + 1));
+            }
+        }
+    }
+    log_computer_action(&app, "بحث في ملفات الكمبيوتر", &format!("{} — {} نتيجة", path, found.len()), "success");
+    Ok(found)
+}
+
+#[tauri::command]
+fn copy_computer_file(app: AppHandle, source: String, destination: String) -> Result<(), String> {
+    let from = validate_computer_path(&app, &source)?;
+    if !from.is_file() { return Err("النسخ يدعم الملفات في هذا الإصدار.".into()); }
+    let to = validate_new_computer_path(&app, &destination)?;
+    if to.exists() { return Err("يوجد ملف بالاسم نفسه في المكان الهدف؛ لم يتم استبداله.".into()); }
+    fs::copy(&from, &to).map_err(|e| format!("فشل نسخ الملف: {e}"))?;
+    log_computer_action(&app, "نسخ ملف", &format!("{} → {}", source, destination), "success");
+    Ok(())
+}
+
+#[tauri::command]
+fn move_computer_file(app: AppHandle, source: String, destination: String) -> Result<(), String> {
+    let from = validate_computer_path(&app, &source)?;
+    if !from.is_file() { return Err("النقل يدعم الملفات في هذا الإصدار.".into()); }
+    let to = validate_new_computer_path(&app, &destination)?;
+    if to.exists() { return Err("يوجد ملف بالاسم نفسه في المكان الهدف؛ لم يتم استبداله.".into()); }
+    fs::rename(&from, &to).map_err(|e| format!("فشل نقل الملف: {e}"))?;
+    log_computer_action(&app, "نقل ملف", &format!("{} → {}", source, destination), "success");
+    Ok(())
+}
+
+#[tauri::command]
+fn rename_computer_file(app: AppHandle, path: String, new_name: String) -> Result<String, String> {
+    let from = validate_computer_path(&app, &path)?;
+    if !from.is_file() { return Err("إعادة التسمية تدعم الملفات في هذا الإصدار.".into()); }
+    let name = new_name.trim();
+    if name.is_empty() || name.len() > 180 || name.contains(['\\', '/', ':']) || name.chars().any(|c| c.is_control()) {
+        return Err("اسم الملف الجديد غير صالح.".into());
+    }
+    let parent = from.parent().ok_or_else(|| "تعذر تحديد مجلد الملف.".to_string())?;
+    let to = parent.join(name);
+    if to.exists() { return Err("يوجد ملف بالاسم الجديد بالفعل.".into()); }
+    fs::rename(&from, &to).map_err(|e| format!("فشلت إعادة تسمية الملف: {e}"))?;
+    let result = to.to_string_lossy().to_string();
+    log_computer_action(&app, "إعادة تسمية ملف", &format!("{} → {}", path, result), "success");
+    Ok(result)
+}
+
 #[cfg(test)]
 mod computer_access_tests {
     use super::path_is_within;
@@ -1498,7 +1608,7 @@ fn main() {
             Ok(())
         })
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,get_chat_settings,save_chat_settings,export_conversations,import_conversations,list_conversations,create_conversation,rename_conversation,delete_conversation,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file])
+        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,get_chat_settings,save_chat_settings,export_conversations,import_conversations,list_conversations,create_conversation,rename_conversation,delete_conversation,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file,search_computer_files,copy_computer_file,move_computer_file,rename_computer_file])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
