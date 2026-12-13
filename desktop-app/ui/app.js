@@ -151,6 +151,7 @@ async function refreshHistory() {
 }
 
 async function openConversation(id) {
+  setPage("home");
   activeConversationId = id;
   const conversation = conversations.find((item) => item.id === id);
   $("conversation-title").textContent = conversation?.title || "محادثة";
@@ -162,6 +163,7 @@ async function openConversation(id) {
 }
 
 async function startNewConversation() {
+  setPage("home");
   activeConversationId = await invoke("create_conversation");
   $("conversation-title").textContent = "محادثة جديدة";
   $("chat").replaceChildren($("welcome"));
