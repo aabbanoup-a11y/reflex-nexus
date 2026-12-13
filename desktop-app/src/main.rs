@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use reqwest::Client;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -401,7 +401,7 @@ async fn ensure_server(app: &AppHandle, state: &RuntimeState, id: &str) -> Resul
         let exe = server_path(app)?;
         let mut command = Command::new(exe);
         command.arg("--model").arg(&path).arg("--host").arg("127.0.0.1").arg("--port").arg(port.to_string())
-            .arg("--ctx-size").arg("1024").arg("--threads").arg("2").arg("--threads-batch").arg("2").arg("--mlock").arg("0")
+            .arg("--ctx-size").arg("1024").arg("--threads").arg(get_chat_settings(app.clone())?.threads.to_string()).arg("--threads-batch").arg(get_chat_settings(app.clone())?.threads.to_string())
             .arg("--n-gpu-layers").arg("0").arg("--no-webui");
         if id == "qwen3-0.6b" { command.arg("--jinja"); }
         let child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
