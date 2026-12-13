@@ -31,7 +31,8 @@
       "msi"
     ],
     "resources": [
-      "binaries/llama-server.exe"
+      "binaries/llama-server.exe",
+      "binaries/models/"
     ],
     "windows": {
       "nsis": {
