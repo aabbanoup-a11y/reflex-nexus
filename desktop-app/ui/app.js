@@ -189,7 +189,7 @@ $("composer").addEventListener("submit", async (event) => {
   $("notice").textContent = "";
   try {
     const result = await invoke("chat_local", { message, conversationId: activeConversationId });
-    response.textContent = result.text;
+    if (!response.textContent.trim() || response.textContent === "جارٍ التفكير...") response.textContent = result.text;
     await refreshHistory();
     const active = conversations.find((item) => item.id === activeConversationId);
     if (active) $("conversation-title").textContent = active.title;
