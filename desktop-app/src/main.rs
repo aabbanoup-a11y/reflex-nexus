@@ -1853,14 +1853,16 @@ async fn plan_agent_task(app: AppHandle, state: State<'_, RuntimeState>, goal: S
         serde_json::json!({"role":"user","content":goal})
     ];
     let mut last_error=String::new();
+    let mut previous_raw=String::new();
     for attempt in 0..2 {
         let prompt_messages=if attempt==0 { messages.clone() } else {
             vec![
-                serde_json::json!({"role":"system","content":"أصلح JSON التالي ليطابق المخطط. أعد JSON صالحًا فقط. لا تضف أي أدوات غير مسموحة."}),
-                serde_json::json!({"role":"user","content":format!("الهدف: {goal}\nالخطة السابقة: {}\nخطأ التحقق: {last_error}",last_error)})
+                serde_json::json!({"role":"system","content":"أصلح JSON السابق ليطابق المخطط. أعد JSON صالحًا فقط. لا تضف أدوات غير مسموحة ولا تغيّر الهدف."}),
+                serde_json::json!({"role":"user","content":format!("الهدف: {goal}\\nالخطة السابقة: {previous_raw}\\nخطأ التحقق: {last_error}")})
             ]
         };
         let raw=ask_local(&app,QWEN_PORT,&prompt_messages,&settings,"agent-plan").await?;
+        previous_raw=raw.clone();
         match parse_agent_plan(&raw) {
             Ok(mut plan)=>{
                 plan.goal=goal.clone();
@@ -1988,6 +1990,29 @@ fn main() {
                 stop_child(&app_handle.state::<RuntimeState>());
             }
         });
+}
+
+#[cfg(test)]
+mod agent_planning_tests {
+    use super::{parse_agent_plan, valid_agent_tool};
+
+    #[test]
+    fn accepts_only_allowlisted_windows_tools() {
+        assert!(valid_agent_tool("list_computer_files"));
+        assert!(valid_agent_tool("get_system_resources"));
+        assert!(!valid_agent_tool("run_powershell"));
+        assert!(!valid_agent_tool("delete_computer_file"));
+    }
+
+    #[test]
+    fn validates_plan_json_and_required_arguments() {
+        let valid=r#"{"goal":"عرض ملفات المستندات","steps":[{"title":"عرض المجلد","tool":"list_computer_files","input":{"path":"C:\\Users\\Student\\Documents"}}]}"#;
+        assert!(parse_agent_plan(valid).is_ok());
+        let invalid=r#"{"goal":"حذف الملفات","steps":[{"title":"حذف","tool":"delete_computer_file","input":{"path":"C:\\Users\\Student\\Documents"}}]}"#;
+        assert!(parse_agent_plan(invalid).is_err());
+        let missing=r#"{"goal":"عرض الملفات","steps":[{"title":"بحث","tool":"search_computer_files","input":{"path":"C:\\Users\\Student\\Documents"}}]}"#;
+        assert!(parse_agent_plan(missing).is_err());
+    }
 }
 
 #[cfg(test)]
