@@ -243,8 +243,9 @@ $("settings-form").addEventListener("submit", async (event) => {
   const settings = { temperature:Number($("temperature").value), max_tokens:Number($("max-tokens").value), context_messages:Number($("context-messages").value), threads:Number($("threads").value) };
   try {
     await invoke("save_chat_settings", { settings });
+    await invoke("stop_local_model");
     $("settings-dialog").close();
-    $("notice").textContent = "تم حفظ الإعدادات. تغيير خيوط المعالج يتطلب إعادة تشغيل النموذج.";
+    $("notice").textContent = "تم حفظ الإعدادات وإيقاف النموذج؛ سيُعاد تشغيله بالإعدادات الجديدة عند إرسال الرسالة التالية.";
   } catch (error) { $("notice").textContent = "تعذر حفظ الإعدادات: " + String(error); }
 });
 $("export-chats").addEventListener("click", async () => {
