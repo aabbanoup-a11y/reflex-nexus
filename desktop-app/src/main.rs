@@ -1794,6 +1794,168 @@ fn resume_agent_task(app: AppHandle, task_id: String) -> Result<Option<AgentTask
     Ok(step)
 }
 
+
+fn parse_agent_plan(raw: &str) -> Result<AgentTaskInput, String> {
+    let cleaned=raw.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
+    let start=cleaned.find('{').ok_or_else(||"لم ينتج Qwen كائن JSON للخطة.".to_string())?;
+    let end=cleaned.rfind('}').ok_or_else(||"خطة Qwen غير مكتملة.".to_string())?;
+    let plan: AgentTaskInput=serde_json::from_str(&cleaned[start..=end])
+        .map_err(|e|format!("صيغة خطة Qwen غير صالحة: {e}"))?;
+    if plan.steps.is_empty() || plan.steps.len()>12 { return Err("يجب أن تتضمن الخطة من خطوة إلى 12 خطوة.".into()); }
+    for step in &plan.steps {
+        if !valid_agent_tool(&step.tool) { return Err(format!("الأداة غير مسموحة في الخطة: {}",step.tool)); }
+        if step.title.trim().is_empty() || step.title.chars().count()>180 { return Err("عنوان إحدى الخطوات غير صالح.".into()); }
+        let required: &[&str]=match step.tool.as_str() {
+            "search_computer_files"=>&["path","query"],
+            "list_computer_files"=>&["path"],
+            "read_computer_text_file"=>&["path"],
+            "copy_computer_file"|"move_computer_file"=>&["source","destination"],
+            "rename_computer_file"=>&["path","new_name"],
+            "open_computer_app"=>&["target"],
+            "close_computer_app"=>&["process_name"],
+            "get_system_resources"=>&[],
+            _=>return Err("أداة غير مدعومة.".into())
+        };
+        for key in required {
+            if step.input.get(*key).and_then(|v|v.as_str()).map(|v|!v.trim().is_empty())!=Some(true) {
+                return Err(format!("الخطوة '{}' تفتقد الحقل المطلوب '{}'.",step.title,key));
+            }
+        }
+        if step.tool=="get_system_resources" && !step.input.is_object() { return Err("مدخلات أداة الموارد يجب أن تكون كائنًا.".into()); }
+    }
+    Ok(plan)
+}
+
+#[tauri::command]
+async fn plan_agent_task(app: AppHandle, state: State<'_, RuntimeState>, goal: String) -> Result<AgentTask, String> {
+    let goal=goal.trim().to_string();
+    if goal.is_empty() || goal.chars().count()>3000 { return Err("اكتب هدفًا من 1 إلى 3000 حرف.".into()); }
+    ensure_server(&app,&state,"qwen-0.5b").await?;
+    let overview=get_computer_overview(app.clone())?;
+    let folders=overview.get("folders").cloned().unwrap_or(serde_json::json!([]));
+    let system=format!(r#"أنت مخطط مهام محلي داخل Windows. أعد JSON صالحًا فقط بلا Markdown ولا شرح.
+المخطط المطلوب: {{"goal":"الهدف المختصر","steps":[{{"title":"وصف واضح","tool":"اسم أداة","input":{{}}}}]}}
+الأدوات المسموحة ومدخلاتها:
+- search_computer_files: path, query
+- list_computer_files: path
+- read_computer_text_file: path
+- copy_computer_file: source, destination
+- move_computer_file: source, destination
+- rename_computer_file: path, new_name
+- get_system_resources: {{}}
+- open_computer_app: target
+- close_computer_app: process_name
+المجلدات المتاحة والمصرح بها فقط: {folders}
+قواعد صارمة: 1) استخدم المسارات الموجودة حرفيًا ضمن المجلدات المصرح بها، ولا تخترع مسارات. 2) لا تنفذ حذفًا أو تثبيتًا أو تغيير إعدادات النظام أو أوامر طرفية أو أوامر PowerShell. 3) لا تستخدم إلا الأدوات أعلاه. 4) لا تتجاوز 8 خطوات. 5) إذا كان المطلوب يحتاج معلومات غير موجودة أو مسارًا غير مصرح، أنشئ خطوة قراءة/بحث فقط أو أعد خطة خطوة واحدة توضح النقص في title واستخدم get_system_resources فقط إذا كان ذا صلة. 6) لا تكرر الخطوات. 7) لا تخترع نتائج؛ كل خطوة أداة فعلية."#);
+    let settings=ChatSettings{temperature:0.1,max_tokens:768,context_messages:2,threads:2};
+    let messages=vec![
+        serde_json::json!({"role":"system","content":system}),
+        serde_json::json!({"role":"user","content":goal})
+    ];
+    let mut last_error=String::new();
+    for attempt in 0..2 {
+        let prompt_messages=if attempt==0 { messages.clone() } else {
+            vec![
+                serde_json::json!({"role":"system","content":"أصلح JSON التالي ليطابق المخطط. أعد JSON صالحًا فقط. لا تضف أي أدوات غير مسموحة."}),
+                serde_json::json!({"role":"user","content":format!("الهدف: {goal}\nالخطة السابقة: {}\nخطأ التحقق: {last_error}",last_error)})
+            ]
+        };
+        let raw=ask_local(&app,QWEN_PORT,&prompt_messages,&settings,"agent-plan").await?;
+        match parse_agent_plan(&raw) {
+            Ok(mut plan)=>{
+                plan.goal=goal.clone();
+                let id=create_agent_task(app.clone(),plan)?;
+                let task=list_agent_tasks(app.clone())?.into_iter().find(|t|t.id==id).ok_or_else(||"تم حفظ الخطة لكن تعذر قراءتها.".to_string())?;
+                let _=app.emit("agent-task-updated",&task);
+                return Ok(task);
+            },
+            Err(e)=>last_error=e
+        }
+    }
+    Err(format!("تعذر اعتماد خطة قابلة للتحقق من Qwen: {last_error}"))
+}
+
+fn execute_agent_tool(app: AppHandle, tool: &str, input: &serde_json::Value) -> Result<serde_json::Value,String> {
+    let string=|key:&str| input.get(key).and_then(|v|v.as_str()).map(str::to_string).ok_or_else(||format!("مدخل الأداة يفتقد {key}"));
+    match tool {
+        "search_computer_files"=>serde_json::to_value(search_computer_files(app,string("path")?,string("query")?)?).map_err(|e|e.to_string()),
+        "list_computer_files"=>serde_json::to_value(list_computer_files(app,string("path")?)?).map_err(|e|e.to_string()),
+        "read_computer_text_file"=>Ok(serde_json::json!({"content":read_computer_text_file(app,string("path")?)?})),
+        "copy_computer_file"=>{
+            let source=string("source")?; let destination=string("destination")?;
+            copy_computer_file(app.clone(),source.clone(),destination.clone())?;
+            let target=PathBuf::from(&destination);
+            if !target.exists() || !PathBuf::from(&source).exists() { return Err("فشل التحقق بعد النسخ: لم يظهر الملف الهدف أو اختفى المصدر.".into()); }
+            Ok(serde_json::json!({"source":source,"destination":destination,"verified":true}))
+        },
+        "move_computer_file"=>{
+            let source=string("source")?; let destination=string("destination")?;
+            move_computer_file(app,source.clone(),destination.clone())?;
+            if PathBuf::from(&source).exists() || !PathBuf::from(&destination).exists() { return Err("فشل التحقق بعد النقل.".into()); }
+            Ok(serde_json::json!({"source":source,"destination":destination,"verified":true}))
+        },
+        "rename_computer_file"=>{
+            let path=string("path")?; let new_name=string("new_name")?;
+            let renamed=rename_computer_file(app,path.clone(),new_name)?;
+            if !PathBuf::from(&renamed).exists() { return Err("فشل التحقق بعد إعادة التسمية.".into()); }
+            Ok(serde_json::json!({"path":renamed,"verified":true}))
+        },
+        "get_system_resources"=>get_system_resources(),
+        "open_computer_app"=>Ok(serde_json::json!({"message":open_computer_app(app,string("target")?)?})),
+        "close_computer_app"=>Ok(serde_json::json!({"message":close_computer_app(app,string("process_name")?)?})),
+        _=>Err("الأداة غير مدرجة في قائمة التنفيذ الآمن.".into())
+    }
+}
+
+#[tauri::command]
+async fn run_agent_task(app: AppHandle, task_id: String) -> Result<AgentTask,String> {
+    if !task_id.starts_with("agent-") { return Err("معرّف المهمة غير صالح.".into()); }
+    let initial=list_agent_tasks(app.clone())?.into_iter().find(|t|t.id==task_id).ok_or_else(||"المهمة غير موجودة.".to_string())?;
+    if matches!(initial.status.as_str(),"completed"|"completed_with_errors") { return Ok(initial); }
+    let conn=db(&app)?;
+    conn.execute("UPDATE agent_tasks SET status='running',updated_at=CURRENT_TIMESTAMP WHERE id=?1",[&task_id]).map_err(|e|e.to_string())?;
+    let _=app.emit("agent-task-progress",serde_json::json!({"task_id":task_id,"status":"running"}));
+    let pending=initial.steps.into_iter().filter(|s|!matches!(s.status.as_str(),"succeeded"|"skipped")).collect::<Vec<_>>();
+    for step in pending {
+        let mut succeeded=false;
+        let mut last_error=String::new();
+        for _ in 0..3 {
+            update_agent_step(app.clone(),task_id.clone(),step.step_index,"running".into(),None,None)?;
+            let parsed:serde_json::Value=serde_json::from_str(&step.input_json).map_err(|e|format!("مدخلات الخطوة تالفة: {e}"))?;
+            let app_for_tool=app.clone(); let tool=step.tool.clone();
+            let outcome=tokio::task::spawn_blocking(move||execute_agent_tool(app_for_tool,&tool,&parsed)).await.map_err(|e|format!("تعذر تشغيل أداة Windows: {e}"))?;
+            match outcome {
+                Ok(value)=>{
+                    let serialized=serde_json::to_string(&value).unwrap_or_else(|_|"{}".into());
+                    update_agent_step(app.clone(),task_id.clone(),step.step_index,"succeeded".into(),Some(serialized),None)?;
+                    let _=app.emit("agent-task-progress",serde_json::json!({"task_id":task_id,"step_index":step.step_index,"status":"succeeded","title":step.title}));
+                    succeeded=true; break;
+                },
+                Err(error)=>{
+                    last_error=error;
+                    update_agent_step(app.clone(),task_id.clone(),step.step_index,"failed".into(),None,Some(last_error.clone()))?;
+                    let _=app.emit("agent-task-progress",serde_json::json!({"task_id":task_id,"step_index":step.step_index,"status":"retrying","error":last_error}));
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+            }
+        }
+        if !succeeded {
+            let report=format!("توقفت المهمة عند الخطوة {} من {}.\nالخطوة: {}\nالأداة: {}\nالسبب بعد 3 محاولات: {}\nيمكن استئناف المهمة لاحقًا بعد معالجة السبب.",step.step_index+1,initial.steps.len(),step.title,step.tool,last_error);
+            set_agent_task_summary(app.clone(),task_id.clone(),report)?;
+            let tasks=list_agent_tasks(app.clone())?;
+            return tasks.into_iter().find(|t|t.id==task_id).ok_or_else(||"تعذر تحميل حالة المهمة بعد التوقف.".into());
+        }
+    }
+    let final_task=list_agent_tasks(app.clone())?.into_iter().find(|t|t.id==task_id).ok_or_else(||"تعذر تحميل المهمة بعد التنفيذ.".to_string())?;
+    let succeeded=final_task.steps.iter().filter(|s|s.status=="succeeded").count();
+    let failed=final_task.steps.iter().filter(|s|s.status=="failed").count();
+    let report=format!("تقرير التنفيذ\nالهدف: {}\nالخطوات الناجحة: {} من {}\nالخطوات الفاشلة: {}\nالحالة: {}",final_task.goal,succeeded,final_task.steps.len(),failed,if failed==0 {"اكتملت"} else {"اكتملت مع أخطاء"});
+    set_agent_task_summary(app.clone(),task_id.clone(),report)?;
+    let updated=list_agent_tasks(app.clone())?.into_iter().find(|t|t.id==task_id).ok_or_else(||"تعذر قراءة التقرير النهائي.".to_string())?;
+    let _=app.emit("agent-task-updated",&updated);
+    Ok(updated)
+}
+
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -1818,7 +1980,7 @@ fn main() {
             Ok(())
         })
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,get_chat_settings,save_chat_settings,export_conversations,import_conversations,list_conversations,create_conversation,rename_conversation,delete_conversation,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file,search_computer_files,copy_computer_file,move_computer_file,rename_computer_file,get_system_resources,open_computer_app,close_computer_app,create_agent_task,list_agent_tasks,update_agent_step,set_agent_task_summary,resume_agent_task])
+        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,get_chat_settings,save_chat_settings,export_conversations,import_conversations,list_conversations,create_conversation,rename_conversation,delete_conversation,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file,search_computer_files,copy_computer_file,move_computer_file,rename_computer_file,get_system_resources,open_computer_app,close_computer_app,create_agent_task,list_agent_tasks,update_agent_step,set_agent_task_summary,resume_agent_task,plan_agent_task,run_agent_task])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
