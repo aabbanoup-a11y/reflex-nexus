@@ -23,6 +23,17 @@ fn port_for(id: &str) -> Result<u16, String> {
     match id { "qwen-0.5b" => Ok(QWEN_PORT), _ => Err("النموذج غير معروف".into()) }
 }
 
+#[derive(Clone, Serialize)]
+struct ModelInfo {
+    id: &'static str,
+    name: &'static str,
+    filename: &'static str,
+    bytes: u64,
+    license: &'static str,
+    downloaded: bool,
+    active: bool,
+}
+
 struct ModelSpec {
     id: &'static str,
     name: &'static str,
