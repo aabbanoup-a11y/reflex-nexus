@@ -61,3 +61,13 @@ footer{display:flex;justify-content:space-between;gap:10px;color:#827c70;font-si
 .settings-dialog .muted{line-height:1.8;color:var(--muted);font-size:12px}
 @media(max-width:760px){.top-actions{gap:4px}.top-actions .toolbar-button{padding:7px;font-size:10px}.status{padding:6px 8px;font-size:10px}}
 @media(max-width:560px){.topbar{align-items:flex-start;gap:8px}.top-actions{justify-content:flex-end}.top-actions .status{display:none}.attach-button{font-size:10px;padding:8px}.composer{gap:5px}}
+
+
+.computer-panel{margin-top:18px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#11100d;display:flex;flex-direction:column;gap:9px}
+.computer-panel h2{font-size:14px;margin:0;color:var(--gold)}
+.computer-panel select,.computer-panel input{min-width:0;width:100%;background:#1b1914;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px;font:inherit;font-size:12px}
+.computer-search{display:flex;gap:6px}.computer-search button,.computer-file-row button{border:1px solid var(--line);background:#211d15;color:#e6d8bd;border-radius:7px;padding:6px 8px;font:inherit;font-size:11px;cursor:pointer;white-space:nowrap}
+.computer-results{display:flex;flex-direction:column;gap:6px;max-height:300px;overflow:auto}
+.computer-file-row{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:7px;background:#191712;border-radius:8px;font-size:11px}
+.computer-file-row span{flex:1;min-width:100px;overflow-wrap:anywhere;color:#e8dfd0}
+.computer-panel .muted{font-size:11px;line-height:1.6;color:var(--muted)}
