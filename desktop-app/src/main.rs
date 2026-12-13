@@ -1547,7 +1547,7 @@ fn rename_computer_file(app: AppHandle, path: String, new_name: String) -> Resul
     let from = validate_computer_path(&app, &path)?;
     if !from.is_file() { return Err("إعادة التسمية تدعم الملفات في هذا الإصدار.".into()); }
     let name = new_name.trim();
-    if name.is_empty() || name.len() > 180 || name.contains(['\\', '/', ':']) || name.chars().any(|c| c.is_control()) {
+    if name.is_empty() || name.len() > 180 || name.chars().any(|c| matches!(c, '\\\\' | '/' | ':')) || name.chars().any(|c| c.is_control()) {
         return Err("اسم الملف الجديد غير صالح.".into());
     }
     let parent = from.parent().ok_or_else(|| "تعذر تحديد مجلد الملف.".to_string())?;
