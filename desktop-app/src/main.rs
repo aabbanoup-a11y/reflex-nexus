@@ -1520,32 +1520,59 @@ fn search_computer_files(app: AppHandle, path: String, query: String) -> Result<
     Ok(found)
 }
 
+fn copy_directory_tree(source: &Path, destination: &Path, depth: usize, count: &mut usize) -> Result<(), String> {
+    if depth > 64 { return Err("عمق المجلدات أكبر من الحد الآمن للنسخ.".into()); }
+    fs::create_dir(destination).map_err(|e| format!("تعذر إنشاء المجلد الهدف: {e}"))?;
+    for entry in fs::read_dir(source).map_err(|e| format!("تعذر قراءة المجلد المصدر: {e}"))? {
+        let entry=entry.map_err(|e|e.to_string())?;
+        let kind=entry.file_type().map_err(|e|e.to_string())?;
+        if kind.is_symlink() { continue; }
+        *count+=1;
+        if *count>100_000 { return Err("تجاوزت عملية النسخ 100 ألف عنصر؛ أوقفناها لحماية الجهاز.".into()); }
+        let target=destination.join(entry.file_name());
+        if kind.is_dir() {
+            copy_directory_tree(&entry.path(),&target,depth+1,count)?;
+        } else if kind.is_file() {
+            fs::copy(entry.path(),target).map_err(|e|format!("فشل نسخ عنصر: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn copy_computer_file(app: AppHandle, source: String, destination: String) -> Result<(), String> {
     let from = validate_computer_path(&app, &source)?;
-    if !from.is_file() { return Err("النسخ يدعم الملفات في هذا الإصدار.".into()); }
     let to = validate_new_computer_path(&app, &destination)?;
-    if to.exists() { return Err("يوجد ملف بالاسم نفسه في المكان الهدف؛ لم يتم استبداله.".into()); }
-    fs::copy(&from, &to).map_err(|e| format!("فشل نسخ الملف: {e}"))?;
-    log_computer_action(&app, "نسخ ملف", &format!("{} → {}", source, destination), "success");
+    if to.exists() { return Err("يوجد عنصر بالاسم نفسه في المكان الهدف؛ لم يتم استبداله.".into()); }
+    if from.is_dir() {
+        let source_text=from.to_string_lossy().to_string();
+        let dest_text=to.to_string_lossy().to_string();
+        if path_is_within(&dest_text,&source_text) { return Err("لا يمكن نسخ مجلد إلى داخل نفسه.".into()); }
+        let mut count=0;
+        copy_directory_tree(&from,&to,0,&mut count)?;
+    } else if from.is_file() {
+        fs::copy(&from, &to).map_err(|e| format!("فشل نسخ الملف: {e}"))?;
+    } else { return Err("نوع العنصر غير مدعوم للنسخ.".into()); }
+    log_computer_action(&app, "نسخ ملف أو مجلد", &format!("{} → {}", source, destination), "success");
     Ok(())
 }
 
 #[tauri::command]
 fn move_computer_file(app: AppHandle, source: String, destination: String) -> Result<(), String> {
     let from = validate_computer_path(&app, &source)?;
-    if !from.is_file() { return Err("النقل يدعم الملفات في هذا الإصدار.".into()); }
+    if !from.is_file() && !from.is_dir() { return Err("نوع العنصر غير مدعوم للنقل.".into()); }
     let to = validate_new_computer_path(&app, &destination)?;
-    if to.exists() { return Err("يوجد ملف بالاسم نفسه في المكان الهدف؛ لم يتم استبداله.".into()); }
-    fs::rename(&from, &to).map_err(|e| format!("فشل نقل الملف: {e}"))?;
-    log_computer_action(&app, "نقل ملف", &format!("{} → {}", source, destination), "success");
+    if to.exists() { return Err("يوجد عنصر بالاسم نفسه في المكان الهدف؛ لم يتم استبداله.".into()); }
+    if from.is_dir() && path_is_within(&to.to_string_lossy(), &from.to_string_lossy()) { return Err("لا يمكن نقل مجلد إلى داخل نفسه.".into()); }
+    fs::rename(&from, &to).map_err(|e| format!("فشل نقل الملف أو المجلد: {e}"))?;
+    log_computer_action(&app, "نقل ملف أو مجلد", &format!("{} → {}", source, destination), "success");
     Ok(())
 }
 
 #[tauri::command]
 fn rename_computer_file(app: AppHandle, path: String, new_name: String) -> Result<String, String> {
     let from = validate_computer_path(&app, &path)?;
-    if !from.is_file() { return Err("إعادة التسمية تدعم الملفات في هذا الإصدار.".into()); }
+    if !from.is_file() && !from.is_dir() { return Err("نوع العنصر غير مدعوم لإعادة التسمية.".into()); }
     let name = new_name.trim();
     if name.is_empty() || name.len() > 180 || name.chars().any(|c| matches!(c, '\\\\' | '/' | ':')) || name.chars().any(|c| c.is_control()) {
         return Err("اسم الملف الجديد غير صالح.".into());
@@ -1555,7 +1582,7 @@ fn rename_computer_file(app: AppHandle, path: String, new_name: String) -> Resul
     if to.exists() { return Err("يوجد ملف بالاسم الجديد بالفعل.".into()); }
     fs::rename(&from, &to).map_err(|e| format!("فشلت إعادة تسمية الملف: {e}"))?;
     let result = to.to_string_lossy().to_string();
-    log_computer_action(&app, "إعادة تسمية ملف", &format!("{} → {}", path, result), "success");
+    log_computer_action(&app, "إعادة تسمية ملف أو مجلد", &format!("{} → {}", path, result), "success");
     Ok(result)
 }
 
