@@ -23,7 +23,7 @@ function bubble(role, content) {
     copy.textContent = "نسخ";
     copy.addEventListener("click", async () => {
       try {
-        await navigator.clipboard.writeText(content);
+        await navigator.clipboard.writeText(text.textContent);
         copy.textContent = "تم النسخ";
       } catch {
         copy.textContent = "تعذر النسخ";
@@ -208,6 +208,84 @@ $("prompt").addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     $("composer").requestSubmit();
+  }
+});
+
+
+function applySettings(settings) {
+  $("temperature").value = settings.temperature;
+  $("temperature-value").value = Number(settings.temperature).toFixed(2);
+  $("max-tokens").value = String(settings.max_tokens);
+  $("context-messages").value = String(settings.context_messages);
+  $("threads").value = String(settings.threads);
+}
+function downloadText(filename, content) {
+  const blob = new Blob([content], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url; link.download = filename; link.click();
+  URL.revokeObjectURL(url);
+}
+function toBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+$("temperature").addEventListener("input", () => $("temperature-value").value = Number($("temperature").value).toFixed(2));
+$("open-settings").addEventListener("click", async () => {
+  try { applySettings(await invoke("get_chat_settings")); $("settings-dialog").showModal(); }
+  catch (error) { $("notice").textContent = "تعذر قراءة الإعدادات: " + String(error); }
+});
+$("close-settings").addEventListener("click", () => $("settings-dialog").close());
+$("settings-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const settings = { temperature:Number($("temperature").value), max_tokens:Number($("max-tokens").value), context_messages:Number($("context-messages").value), threads:Number($("threads").value) };
+  try {
+    await invoke("save_chat_settings", { settings });
+    $("settings-dialog").close();
+    $("notice").textContent = "تم حفظ الإعدادات. تغيير خيوط المعالج يتطلب إعادة تشغيل النموذج.";
+  } catch (error) { $("notice").textContent = "تعذر حفظ الإعدادات: " + String(error); }
+});
+$("export-chats").addEventListener("click", async () => {
+  try { downloadText("abanoubai-conversations.json", await invoke("export_conversations")); $("notice").textContent = "تم تجهيز النسخة الاحتياطية."; }
+  catch (error) { $("notice").textContent = "فشل التصدير: " + String(error); }
+});
+const importInput = document.createElement("input");
+importInput.type = "file"; importInput.accept = ".json"; importInput.hidden = true; document.body.append(importInput);
+$("import-chats").addEventListener("click", () => importInput.click());
+importInput.addEventListener("change", async () => {
+  const file = importInput.files?.[0]; if (!file) return;
+  try {
+    const count = await invoke("import_conversations", { backupJson: await file.text() });
+    await refreshHistory();
+    $("notice").textContent = "تم استيراد " + count + " محادثة.";
+  } catch (error) { $("notice").textContent = "فشل الاستيراد: " + String(error); }
+  finally { importInput.value = ""; }
+});
+$("attach-file").addEventListener("click", () => $("attachment").click());
+$("attachment").addEventListener("change", async () => {
+  const file = $("attachment").files?.[0]; if (!file) return;
+  if (file.size > 60 * 1024 * 1024) { $("notice").textContent = "الحد الأقصى 60 ميجابايت."; $("attachment").value = ""; return; }
+  $("notice").textContent = "جارٍ استخراج محتوى الملف محليًا...";
+  $("attach-file").disabled = true;
+  try {
+    const extracted = await invoke("extract_attachment", { filename:file.name, encoded:toBase64(await file.arrayBuffer()) });
+    $("prompt").value += ($("prompt").value ? "\n\n" : "") + "اقرأ هذا الملف وأجب عن طلبي بشأنه:\n" + extracted;
+    $("prompt").focus();
+    $("notice").textContent = "تم استخراج النص محليًا. راجعه ثم أرسل رسالتك.";
+  } catch (error) { $("notice").textContent = "تعذرت قراءة الملف: " + String(error); }
+  finally { $("attach-file").disabled = false; $("attachment").value = ""; }
+});
+listen("chat-token", (event) => {
+  const payload = event.payload;
+  if (payload.conversation_id !== activeConversationId) return;
+  const bubbles = $("chat").querySelectorAll(".bubble.assistant .bubble-content");
+  const assistant = bubbles[bubbles.length - 1];
+  if (assistant) {
+    if (assistant.textContent === "جارٍ التفكير...") assistant.textContent = "";
+    assistant.textContent += payload.delta;
+    $("chat").scrollTop = $("chat").scrollHeight;
   }
 });
 
