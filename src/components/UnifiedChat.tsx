@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { AlertCircle, FileText, Loader2, Paperclip, Send, Settings2, WifiOff, X } from "lucide-react";
 import { z } from "zod";
+import { CHAT_BUCKET, MAX_CHAT_ATTACHMENTS, MAX_CHAT_BYTES, supportedChatMime } from "@/core/chat-policy";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -73,17 +74,19 @@ export function UnifiedChat() {
     if (!files?.length) return;
     const activeUser = user ?? await ensureAppUser().catch(() => null);
     if (!activeUser) { setNotice("تعذر بدء جلسة آمنة لرفع المرفقات. أعد المحاولة بعد التأكد من اتصال الخدمة."); return; }
-    if (pending.length + files.length > 10) { setNotice("يمكن إرفاق 10 ملفات كحد أقصى في الرسالة الواحدة؛ أرسلها على دفعات."); return; }
+    const selectedFiles = Array.from(files);
+    if (pending.length + selectedFiles.length > MAX_CHAT_ATTACHMENTS) { setNotice(`يمكن إرفاق ${MAX_CHAT_ATTACHMENTS} ملفات كحد أقصى في الرسالة الواحدة؛ أرسلها على دفعات.`); return; }
+    const existingBytes = pending.reduce((sum, item) => sum + item.size, 0);
+    const selectedBytes = selectedFiles.reduce((sum, file) => sum + file.size, 0);
+    if (existingBytes + selectedBytes > MAX_CHAT_BYTES) { setNotice("إجمالي المرفقات يتجاوز حد التحليل البالغ 12 ميجابايت."); return; }
     setUploading(true); setNotice("");
     try {
-      for (const file of Array.from(files)) {
-        if (file.size > 12 * 1024 * 1024) { setNotice(`الملف ${file.name} أكبر من 12 ميجابايت.`); continue; }
+      for (const file of selectedFiles) {
         const mime = file.type || "application/octet-stream";
-        const supported = mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/") || mime === "application/pdf" || mime.startsWith("text/");
-        if (!supported) { setNotice(`نوع الملف غير مدعوم: ${file.name}`); continue; }
+        if (!supportedChatMime(mime)) { setNotice(`نوع الملف غير مدعوم: ${file.name}`); continue; }
         const ext = file.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "").slice(0, 10) || "bin";
-        const path = `u/${activeUser.id}/${crypto.randomUUID()}.${ext}`;
-        const { error } = await supabase.storage.from("artifacts").upload(path, file, { contentType: mime, upsert: false });
+        const path = `${activeUser.id}/${crypto.randomUUID()}.${ext}`;
+        const { error } = await supabase.storage.from(CHAT_BUCKET).upload(path, file, { contentType: mime, upsert: false });
         if (error) throw new Error(`تعذر رفع ${file.name}: ${error.message}`);
         setPending((current) => [...current, { path, mime, name: file.name, size: file.size }]);
       }
@@ -101,7 +104,7 @@ export function UnifiedChat() {
     const activeUser = user ?? (online ? await ensureAppUser().catch(() => null) : null);
     if (online && !activeUser) { setNotice("تعذر بدء جلسة الضيف الآمنة؛ لم أرسل الرسالة إلى نموذج محلي بدلًا من السحابي."); return; }
     const selected = [...pending];
-    if (selected.length > 10 || selected.reduce((sum, item) => sum + item.size, 0) > 12 * 1024 * 1024) { setNotice("حد المرفقات في الرسالة 10 ملفات وبإجمالي 12 ميجابايت حاليًا."); return; }
+    if (selected.length > MAX_CHAT_ATTACHMENTS || selected.reduce((sum, item) => sum + item.size, 0) > MAX_CHAT_BYTES) { setNotice(`حد المرفقات في الرسالة ${MAX_CHAT_ATTACHMENTS} ملفات وبإجمالي 12 ميجابايت حاليًا.`); return; }
     const attachments = selected.map(({ path, mime, name }) => ({ path, mime, name }));
     setPending([]);
     setInput(""); setNotice(""); setBusy("حفظ الرسالة وبدء التنسيق");
