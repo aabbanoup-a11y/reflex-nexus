@@ -18,6 +18,15 @@
         <input id="history-search" class="history-search" type="search" placeholder="ابحث في محادثاتك..." aria-label="ابحث في المحادثات">
         <div class="history-heading">محادثاتك المحفوظة</div>
         <nav id="history-list" class="history-list"></nav>
+        <section class="computer-panel" aria-label="أدوات الكمبيوتر المحلية">
+          <h2>الكمبيوتر المحلي</h2>
+          <select id="computer-folder" aria-label="مجلد الكمبيوتر"></select>
+          <div class="computer-search"><input id="computer-query" type="search" placeholder="ابحث عن ملف أو مجلد"><button id="computer-search-btn" type="button">بحث</button></div>
+          <button id="computer-list-btn" class="toolbar-button" type="button">عرض الملفات</button>
+          <div id="computer-results" class="computer-results"></div>
+          <button id="computer-refresh" class="toolbar-button" type="button">تحديث معلومات الكمبيوتر</button>
+          <div id="computer-status" class="muted" role="status"></div>
+        </section>
       </aside>
       <section class="chat-column">
         <section id="setup" class="setup" hidden>
