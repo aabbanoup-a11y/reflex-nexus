@@ -362,6 +362,22 @@ async function showComputerFiles(path) {
   }
   computerMessage("تم عرض " + items.length + " عنصر.");
 }
+$("computer-add-folder").addEventListener("click", async () => {
+  try {
+    const folder = await invoke("choose_computer_folder");
+    if (folder) { await refreshComputerOverview(); $("computer-folder").value = folder.path; computerMessage("تمت إضافة المجلد: " + folder.path); }
+  } catch(error) { computerMessage("تعذرت إضافة المجلد: " + String(error)); }
+});
+$("computer-revoke-folder").addEventListener("click", async () => {
+  const path = activeComputerPath();
+  if (!path) return;
+  try {
+    await invoke("revoke_computer_folder", {path});
+    await refreshComputerOverview();
+    $("computer-results").replaceChildren();
+    computerMessage("تم إلغاء وصول التطبيق إلى المجلد المحدد.");
+  } catch(error) { computerMessage("تعذر إلغاء الوصول: " + String(error)); }
+});
 $("computer-list-btn").addEventListener("click", async () => {
   try { await showComputerFiles(activeComputerPath()); } catch (error) { computerMessage(String(error)); }
 });
