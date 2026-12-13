@@ -3,26 +3,131 @@ const listen = window.__TAURI__.event.listen;
 const $ = (id) => document.getElementById(id);
 let busy = false;
 let modelReady = false;
+let activeConversationId = null;
+let conversations = [];
 
 function bubble(role, content) {
   const item = document.createElement("article");
   item.className = "bubble " + (role === "user" ? "user" : "assistant");
   item.dir = "auto";
-  item.textContent = content;
+  const text = document.createElement("div");
+  text.className = "bubble-content";
+  text.textContent = content;
+  item.append(text);
+  if (role !== "user") {
+    const actions = document.createElement("div");
+    actions.className = "bubble-actions";
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "copy-button";
+    copy.textContent = "نسخ";
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(content);
+        copy.textContent = "تم النسخ";
+      } catch {
+        copy.textContent = "تعذر النسخ";
+      }
+      setTimeout(() => { copy.textContent = "نسخ"; }, 1400);
+    });
+    actions.append(copy);
+    item.append(actions);
+  }
   $("chat").append(item);
   $("chat").scrollTop = $("chat").scrollHeight;
-  return item;
+  return text;
 }
 
 function setReady(ready) {
   modelReady = ready;
   $("setup").hidden = ready;
-  $("prompt").disabled = !ready;
-  $("send").disabled = !ready;
+  $("prompt").disabled = !ready || busy;
+  $("send").disabled = !ready || busy;
   $("connection").textContent = ready ? "النموذج المحلي جاهز" : "يلزم تنزيل النموذج";
   $("runtime-status").textContent = ready
-    ? "Qwen المحلي جاهز — المحادثة محفوظة على الجهاز."
+    ? "Qwen المحلي جاهز — يعمل دون اتصال بالإنترنت."
     : "نزّل Qwen مرة واحدة قبل بدء المحادثة.";
+}
+
+function renderHistory() {
+  const query = $("history-search").value.trim().toLocaleLowerCase();
+  const list = $("history-list");
+  list.replaceChildren();
+  const filtered = conversations.filter((item) => item.title.toLocaleLowerCase().includes(query));
+  if (!filtered.length) {
+    const empty = document.createElement("p");
+    empty.className = "history-empty";
+    empty.textContent = query ? "لا توجد محادثات مطابقة." : "ستظهر محادثاتك هنا.";
+    list.append(empty);
+    return;
+  }
+  for (const conversation of filtered) {
+    const row = document.createElement("div");
+    row.className = "history-row" + (conversation.id === activeConversationId ? " active" : "");
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "history-open";
+    open.textContent = conversation.title || "محادثة جديدة";
+    open.title = open.textContent;
+    open.addEventListener("click", () => openConversation(conversation.id));
+    const menu = document.createElement("div");
+    menu.className = "history-actions";
+    const rename = document.createElement("button");
+    rename.type = "button";
+    rename.textContent = "تعديل";
+    rename.title = "إعادة تسمية المحادثة";
+    rename.addEventListener("click", async () => {
+      const title = window.prompt("اكتب اسم المحادثة:", conversation.title);
+      if (title === null || !title.trim()) return;
+      try {
+        await invoke("rename_conversation", { id: conversation.id, title: title.trim() });
+        await refreshHistory();
+      } catch (error) { $("notice").textContent = "تعذر تغيير الاسم: " + String(error); }
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "حذف";
+    remove.title = "حذف المحادثة";
+    remove.addEventListener("click", async () => {
+      if (!window.confirm("هل تريد حذف هذه المحادثة نهائيًا؟")) return;
+      try {
+        await invoke("delete_conversation", { id: conversation.id });
+        await refreshHistory();
+        if (activeConversationId === conversation.id) {
+          activeConversationId = null;
+          await startNewConversation();
+        }
+      } catch (error) { $("notice").textContent = "تعذر حذف المحادثة: " + String(error); }
+    });
+    menu.append(rename, remove);
+    row.append(open, menu);
+    list.append(row);
+  }
+}
+
+async function refreshHistory() {
+  conversations = await invoke("list_conversations");
+  renderHistory();
+}
+
+async function openConversation(id) {
+  activeConversationId = id;
+  const conversation = conversations.find((item) => item.id === id);
+  $("conversation-title").textContent = conversation?.title || "محادثة";
+  $("chat").replaceChildren();
+  const messages = await invoke("load_conversation_messages", { id });
+  if (!messages.length) $("chat").append($("welcome"));
+  for (const message of messages) bubble(message.role, message.content);
+  renderHistory();
+}
+
+async function startNewConversation() {
+  activeConversationId = await invoke("create_conversation");
+  $("conversation-title").textContent = "محادثة جديدة";
+  $("chat").replaceChildren($("welcome"));
+  $("notice").textContent = "";
+  await refreshHistory();
+  if (modelReady) $("prompt").focus();
 }
 
 async function initialize() {
@@ -30,11 +135,11 @@ async function initialize() {
     const models = await invoke("list_models");
     const qwen = models.find((model) => model.id === "qwen-0.5b");
     setReady(Boolean(qwen?.downloaded));
-    if (qwen?.downloaded) {
-      const messages = await invoke("load_local_messages");
-      $("chat").replaceChildren();
-      if (!messages.length) $("chat").append($("welcome"));
-      for (const message of messages) bubble(message.role, message.content);
+    await refreshHistory();
+    if (!conversations.length) {
+      await startNewConversation();
+    } else {
+      await openConversation(conversations[0].id);
     }
   } catch (error) {
     $("runtime-status").textContent = "تعذر تهيئة التطبيق: " + String(error);
@@ -58,7 +163,6 @@ $("download").addEventListener("click", async () => {
     await invoke("download_model", { id: "qwen-0.5b" });
     $("progress").style.width = "100%";
     setReady(true);
-    $("chat").replaceChildren($("welcome"));
     $("prompt").focus();
   } catch (error) {
     $("download-status").textContent = "فشل التنزيل: " + String(error);
@@ -67,10 +171,15 @@ $("download").addEventListener("click", async () => {
   }
 });
 
+$("new-chat").addEventListener("click", () => startNewConversation().catch((error) => {
+  $("notice").textContent = "تعذر إنشاء محادثة: " + String(error);
+}));
+$("history-search").addEventListener("input", renderHistory);
+
 $("composer").addEventListener("submit", async (event) => {
   event.preventDefault();
   const message = $("prompt").value.trim();
-  if (!message || busy || !modelReady) return;
+  if (!message || busy || !modelReady || !activeConversationId) return;
   $("prompt").value = "";
   bubble("user", message);
   const response = bubble("assistant", "جارٍ التفكير...");
@@ -79,8 +188,11 @@ $("composer").addEventListener("submit", async (event) => {
   $("prompt").disabled = true;
   $("notice").textContent = "";
   try {
-    const result = await invoke("chat_local", { message });
+    const result = await invoke("chat_local", { message, conversationId: activeConversationId });
     response.textContent = result.text;
+    await refreshHistory();
+    const active = conversations.find((item) => item.id === activeConversationId);
+    if (active) $("conversation-title").textContent = active.title;
   } catch (error) {
     response.textContent = "تعذر الحصول على رد: " + String(error);
     $("notice").textContent = "لم يتم الاتصال بأي نموذج سحابي. هذا الشات يعمل بالنموذج المحلي فقط.";
