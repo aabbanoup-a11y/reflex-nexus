@@ -1604,7 +1604,7 @@ fn open_computer_app(app: AppHandle, target: String) -> Result<String, String> {
     {
         let mut command=Command::new("powershell.exe");
         command.args(["-NoProfile","-NonInteractive","-Command",
-          "$ErrorActionPreference='Stop'; $v=$env:ABANOUBAI_OPEN_TARGET; if(Test-Path -LiteralPath $v){Start-Process -FilePath $v}else{Start-Process -FilePath $v}; 'تم إرسال طلب التشغيل إلى Windows.'"]);
+          "$ErrorActionPreference='Stop'; $v=$env:ABANOUBAI_OPEN_TARGET; if($v.Contains('!')){Start-Process -FilePath explorer.exe -ArgumentList ('shell:AppsFolder\\'+$v)}elseif(Test-Path -LiteralPath $v){Start-Process -FilePath $v}else{Start-Process -FilePath $v}; 'تم إرسال طلب التشغيل إلى Windows.'"]);
         command.env("ABANOUBAI_OPEN_TARGET",value);
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
