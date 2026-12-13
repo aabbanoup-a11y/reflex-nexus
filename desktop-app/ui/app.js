@@ -136,6 +136,9 @@ async function initialize() {
     const qwen = models.find((model) => model.id === "qwen-0.5b");
     setReady(Boolean(qwen?.downloaded));
     await refreshHistory();
+    await refreshAgentTasks();
+    const interrupted = agentTasks.filter(task => task.status === "running");
+    if (interrupted.length) runAgentTask(interrupted[0].id);
     if (!conversations.length) {
       await startNewConversation();
     } else {
@@ -294,6 +297,73 @@ listen("chat-token", (event) => {
 let computerOverview = null;
 function computerMessage(message) { $("computer-status").textContent = message; }
 function activeComputerPath() { return $("computer-folder").value; }
+
+let agentTasks = [];
+let agentBusy = false;
+function renderAgentTasks() {
+  const root=$("agent-task-list"); if(!root) return;
+  root.replaceChildren();
+  for (const task of agentTasks) {
+    const card=document.createElement("article"); card.className="agent-task-card";
+    const title=document.createElement("strong"); title.textContent=task.goal; card.append(title);
+    const status=document.createElement("div"); status.className="muted"; status.textContent="الحالة: "+task.status+" — الخطوة الحالية: "+(task.current_step+1)+"/"+task.steps.length; card.append(status);
+    for (const step of task.steps) {
+      const row=document.createElement("div"); row.className="agent-step";
+      row.textContent=(step.step_index+1)+". "+step.title+" — "+step.status+" — محاولات: "+step.attempts;
+      if(step.error) row.title=step.error;
+      card.append(row);
+    }
+    if(task.summary) {
+      const report=document.createElement("pre"); report.className="agent-report"; report.textContent=task.summary; card.append(report);
+    }
+    if(["planned","paused","running"].includes(task.status)) {
+      const resume=document.createElement("button"); resume.type="button"; resume.className="toolbar-button";
+      resume.textContent=task.status==="running"?"استكمال المهمة":"استئناف التنفيذ";
+      resume.disabled=agentBusy;
+      resume.addEventListener("click",()=>runAgentTask(task.id));
+      card.append(resume);
+    }
+    root.append(card);
+  }
+  if(!agentTasks.length) { const empty=document.createElement("p"); empty.className="muted"; empty.textContent="لا توجد مهام محفوظة بعد."; root.append(empty); }
+}
+async function refreshAgentTasks() {
+  try { agentTasks=await invoke("list_agent_tasks"); renderAgentTasks(); }
+  catch(error) { $("agent-status").textContent="تعذر تحميل المهام: "+String(error); }
+}
+async function runAgentTask(id) {
+  if(agentBusy) return;
+  agentBusy=true; $("agent-plan-run").disabled=true;
+  $("agent-status").textContent="جارٍ تنفيذ الخطوات والتحقق من النتائج...";
+  try {
+    const task=await invoke("run_agent_task",{taskId:id});
+    agentTasks=[task,...agentTasks.filter(item=>item.id!==task.id)]; renderAgentTasks();
+    $("agent-status").textContent=task.status==="completed"?"اكتملت المهمة. راجع التقرير النهائي.":"توقفت المهمة مع حفظ حالتها؛ راجع الخطأ ثم استأنفها.";
+  } catch(error) { $("agent-status").textContent="تعذر تنفيذ المهمة: "+String(error); }
+  finally { agentBusy=false; $("agent-plan-run").disabled=false; await refreshAgentTasks(); }
+}
+$("agent-plan-run").addEventListener("click",async()=>{
+  const goal=$("agent-goal").value.trim();
+  if(!goal||agentBusy) return;
+  agentBusy=true; $("agent-plan-run").disabled=true;
+  $("agent-status").textContent="Qwen يحلل الهدف وينشئ خطة قابلة للتحقق...";
+  try {
+    const task=await invoke("plan_agent_task",{goal});
+    agentTasks=[task,...agentTasks.filter(item=>item.id!==task.id)]; renderAgentTasks();
+    $("agent-status").textContent="تم اعتماد الخطة وحفظها. بدأ التنفيذ...";
+    agentBusy=false;
+    await runAgentTask(task.id);
+  } catch(error) {
+    $("agent-status").textContent="تعذر إنشاء الخطة أو تنفيذها: "+String(error);
+    agentBusy=false; $("agent-plan-run").disabled=false;
+    await refreshAgentTasks();
+  }
+});
+listen("agent-task-progress",async(event)=>{
+  if(event.payload?.status==="retrying") $("agent-status").textContent="حدث خطأ في خطوة؛ تجري إعادة المحاولة...";
+  await refreshAgentTasks();
+});
+listen("agent-task-updated",refreshAgentTasks);
 async function refreshComputerOverview() {
   try {
     computerOverview = await invoke("get_computer_overview");
