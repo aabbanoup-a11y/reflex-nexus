@@ -10,7 +10,7 @@
   <main class="app">
     <header class="topbar">
       <div class="brand"><span class="mark">A</span><div><strong>AbanoubAI</strong><small>مساعدك المحلي</small></div></div>
-      <span id="connection" class="status">محلي</span>
+      <div class="top-actions"><button id="export-chats" class="toolbar-button">تصدير المحادثات</button><button id="import-chats" class="toolbar-button">استيراد</button><button id="open-settings" class="toolbar-button">الإعدادات</button><span id="connection" class="status">محلي</span></div>
     </header>
     <div class="workspace">
       <aside class="history-panel" aria-label="سجل المحادثات">
@@ -35,6 +35,8 @@
         </section>
         <div id="notice" class="notice" role="status"></div>
         <form id="composer" class="composer">
+          <input id="attachment" type="file" hidden accept=".pdf,.docx,.txt,.md,.csv,.json,.log,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.wav,.mp3,.m4a,.aac,.ogg,.flac,.mp4,.mov,.mkv,.webm">
+          <button id="attach-file" class="toolbar-button attach-button" type="button" title="قراءة ملف محليًا">إرفاق ملف</button>
           <textarea id="prompt" rows="2" placeholder="اكتب رسالتك هنا..." aria-label="رسالتك" disabled></textarea>
           <button id="send" class="primary" type="submit" disabled>إرسال</button>
         </form>
@@ -42,6 +44,17 @@
       </section>
     </div>
   </main>
+  <dialog id="settings-dialog" class="settings-dialog">
+    <form id="settings-form" method="dialog">
+      <div class="dialog-heading"><h2>إعدادات النموذج المحلي</h2><button id="close-settings" class="toolbar-button" type="button">إغلاق</button></div>
+      <label>درجة الإبداع (Temperature) <output id="temperature-value">0.35</output><input id="temperature" type="range" min="0" max="1.5" step="0.05" value="0.35"></label>
+      <label>أقصى طول للرد<select id="max-tokens"><option value="128">128 رمزًا</option><option value="256">256 رمزًا</option><option value="384" selected>384 رمزًا</option><option value="512">512 رمزًا</option><option value="768">768 رمزًا</option></select></label>
+      <label>عدد رسائل السياق<select id="context-messages"><option value="4">4 رسائل</option><option value="8">8 رسائل</option><option value="12" selected>12 رسالة</option><option value="16">16 رسالة</option></select></label>
+      <label>خيوط المعالج<select id="threads"><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option></select></label>
+      <p class="muted">زيادة طول الرد والسياق قد ترفع استهلاك الذاكرة. تغيير عدد خيوط المعالج يحتاج إعادة تشغيل النموذج.</p>
+      <button id="save-settings" class="primary" type="submit">حفظ الإعدادات</button>
+    </form>
+  </dialog>
   <script src="./app.js"></script>
 </body>
 </html>
