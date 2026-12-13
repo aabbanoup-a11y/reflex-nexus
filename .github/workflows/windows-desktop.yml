@@ -63,6 +63,27 @@ jobs:
           $size = (Get-Item (Join-Path $target $file)).Length
           if ($size -ne 397807936) { throw "Qwen model size mismatch: $size" }
           Write-Host "PASS bundled Qwen2.5 0.5B model ($size bytes)"
+      - name: Smoke-test one local Qwen conversation
+        shell: pwsh
+        run: |
+          $model = 'desktop-app/binaries/models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf'
+          $server = Start-Process -FilePath 'desktop-app/binaries/llama-server.exe' -ArgumentList @('--model',$model,'--host','127.0.0.1','--port','39281','--ctx-size','1024','--threads','2','--n-gpu-layers','0','--no-webui') -PassThru -WindowStyle Hidden
+          try {
+            $ready = $false
+            for ($i=0; $i -lt 180; $i++) {
+              Start-Sleep -Seconds 1
+              try { $health = Invoke-RestMethod -Uri 'http://127.0.0.1:39281/health' -TimeoutSec 3; $ready = $true; break } catch {}
+              if ($server.HasExited) { throw 'Qwen llama-server exited before becoming ready' }
+            }
+            if (-not $ready) { throw 'Qwen local model did not become ready within 180 seconds' }
+            $payload = @{ model='local-model'; messages=@(@{role='system';content='Reply briefly in the same language as the user.'},@{role='user';content='اكتب كلمة جاهز فقط.'}); temperature=0; max_tokens=32 } | ConvertTo-Json -Depth 6
+            $reply = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:39281/v1/chat/completions' -ContentType 'application/json' -Body $payload -TimeoutSec 180
+            $answer = $reply.choices[0].message.content
+            if ([string]::IsNullOrWhiteSpace($answer)) { throw 'Qwen returned an empty response' }
+            Write-Host "PASS local Qwen inference: $answer"
+          } finally {
+            if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force }
+          }
       - name: Generate Windows application icon
         shell: pwsh
         run: |
