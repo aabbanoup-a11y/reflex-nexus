@@ -234,6 +234,21 @@ fn db(app: &AppHandle) -> Result<Connection, String> {
            detail TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'info',
            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
          );
+         CREATE TABLE IF NOT EXISTS agent_tasks(
+           id TEXT PRIMARY KEY, goal TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'planned',
+           current_step INTEGER NOT NULL DEFAULT 0, summary TEXT NOT NULL DEFAULT '',
+           created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+           updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+         );
+         CREATE TABLE IF NOT EXISTS agent_task_steps(
+           id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, step_index INTEGER NOT NULL,
+           title TEXT NOT NULL, tool TEXT NOT NULL, input_json TEXT NOT NULL DEFAULT '{}',
+           status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
+           result TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
+           started_at TEXT, finished_at TEXT,
+           UNIQUE(task_id,step_index),
+           FOREIGN KEY(task_id) REFERENCES agent_tasks(id) ON DELETE CASCADE
+         );
          CREATE TABLE IF NOT EXISTS feedback(
            id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT NOT NULL, message_id TEXT NOT NULL,
            rating INTEGER NOT NULL, note TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -1676,6 +1691,109 @@ fn close_computer_app(app: AppHandle, process_name: String) -> Result<String, St
     }
 }
 
+
+#[derive(Serialize, Deserialize, Clone)]
+struct AgentTaskStep {
+    step_index: i64, title: String, tool: String, input_json: String,
+    status: String, attempts: i64, result: String, error: String,
+}
+#[derive(Serialize, Deserialize)]
+struct AgentTask {
+    id: String, goal: String, status: String, current_step: i64,
+    summary: String, created_at: String, updated_at: String,
+    steps: Vec<AgentTaskStep>,
+}
+#[derive(Deserialize)]
+struct AgentStepInput { title: String, tool: String, input: serde_json::Value }
+#[derive(Deserialize)]
+struct AgentTaskInput { goal: String, steps: Vec<AgentStepInput> }
+
+fn valid_agent_tool(tool: &str) -> bool {
+    matches!(tool, "search_computer_files" | "list_computer_files" | "read_computer_text_file" |
+        "copy_computer_file" | "move_computer_file" | "rename_computer_file" |
+        "get_system_resources" | "open_computer_app" | "close_computer_app")
+}
+
+#[tauri::command]
+fn create_agent_task(app: AppHandle, input: AgentTaskInput) -> Result<String, String> {
+    let goal=input.goal.trim();
+    if goal.is_empty() || goal.chars().count()>4000 { return Err("الهدف فارغ أو أطول من الحد المسموح.".into()); }
+    if input.steps.is_empty() || input.steps.len()>40 { return Err("يجب أن تحتوي الخطة على خطوة واحدة إلى 40 خطوة.".into()); }
+    for step in &input.steps {
+        if step.title.trim().is_empty() || step.title.chars().count()>240 || !valid_agent_tool(&step.tool) {
+            return Err("الخطة تحتوي خطوة أو أداة غير مدعومة.".into());
+        }
+        if serde_json::to_string(&step.input).map_err(|e|e.to_string())?.len()>16000 {
+            return Err("مدخلات إحدى الخطوات أكبر من الحد المسموح.".into());
+        }
+    }
+    let id=format!("agent-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos());
+    let mut conn=db(&app)?;
+    let tx=conn.transaction().map_err(|e|e.to_string())?;
+    tx.execute("INSERT INTO agent_tasks(id,goal,status) VALUES(?1,?2,'planned')",params![id,goal]).map_err(|e|e.to_string())?;
+    for (index,step) in input.steps.iter().enumerate() {
+        let json=serde_json::to_string(&step.input).map_err(|e|e.to_string())?;
+        tx.execute("INSERT INTO agent_task_steps(task_id,step_index,title,tool,input_json) VALUES(?1,?2,?3,?4,?5)",
+            params![id,index as i64,step.title.trim(),step.tool,json]).map_err(|e|e.to_string())?;
+    }
+    tx.commit().map_err(|e|e.to_string())?;
+    log_computer_action(&app,"إنشاء خطة وكيل محلي",&format!("{} — {} خطوات",goal,input.steps.len()),"success");
+    Ok(id)
+}
+
+#[tauri::command]
+fn list_agent_tasks(app: AppHandle) -> Result<Vec<AgentTask>, String> {
+    let conn=db(&app)?;
+    let mut stmt=conn.prepare("SELECT id,goal,status,current_step,summary,created_at,updated_at FROM agent_tasks ORDER BY updated_at DESC LIMIT 100").map_err(|e|e.to_string())?;
+    let rows=stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?))).map_err(|e|e.to_string())?;
+    let mut tasks=Vec::new();
+    for row in rows {
+        let (id,goal,status,current_step,summary,created_at,updated_at)=row.map_err(|e|e.to_string())?;
+        let mut steps_stmt=conn.prepare("SELECT step_index,title,tool,input_json,status,attempts,result,error FROM agent_task_steps WHERE task_id=?1 ORDER BY step_index").map_err(|e|e.to_string())?;
+        let steps=steps_stmt.query_map([&id],|r|Ok(AgentTaskStep{step_index:r.get(0)?,title:r.get(1)?,tool:r.get(2)?,input_json:r.get(3)?,status:r.get(4)?,attempts:r.get(5)?,result:r.get(6)?,error:r.get(7)?})).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
+        tasks.push(AgentTask{id,goal,status,current_step,summary,created_at,updated_at,steps});
+    }
+    Ok(tasks)
+}
+
+#[tauri::command]
+fn update_agent_step(app: AppHandle, task_id: String, step_index: i64, status: String, result: Option<String>, error: Option<String>) -> Result<(), String> {
+    if !matches!(status.as_str(),"running"|"succeeded"|"failed"|"skipped"|"pending") { return Err("حالة الخطوة غير صالحة.".into()); }
+    if step_index<0 { return Err("رقم الخطوة غير صالح.".into()); }
+    let result=result.unwrap_or_default(); let error=error.unwrap_or_default();
+    if result.len()>20000 || error.len()>8000 { return Err("نتيجة الخطوة أطول من الحد المسموح.".into()); }
+    let conn=db(&app)?;
+    let changed=conn.execute("UPDATE agent_task_steps SET status=?1,attempts=attempts+CASE WHEN ?1='running' THEN 1 ELSE 0 END,result=?2,error=?3,started_at=CASE WHEN ?1='running' THEN CURRENT_TIMESTAMP ELSE started_at END,finished_at=CASE WHEN ?1 IN ('succeeded','failed','skipped') THEN CURRENT_TIMESTAMP ELSE finished_at END WHERE task_id=?4 AND step_index=?5",
+        params![status,result,error,task_id,step_index]).map_err(|e|e.to_string())?;
+    if changed==0 { return Err("المهمة أو الخطوة غير موجودة.".into()); }
+    let next=conn.query_row("SELECT COALESCE(MIN(step_index),0) FROM agent_task_steps WHERE task_id=?1 AND status NOT IN ('succeeded','skipped')",[&task_id],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())?;
+    let remaining=conn.query_row("SELECT COUNT(*) FROM agent_task_steps WHERE task_id=?1 AND status NOT IN ('succeeded','skipped')",[&task_id],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())?;
+    let failed=conn.query_row("SELECT COUNT(*) FROM agent_task_steps WHERE task_id=?1 AND status='failed'",[&task_id],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())?;
+    let task_status=if remaining==0 { if failed>0 {"completed_with_errors"} else {"completed"} } else if status=="failed" {"paused"} else {"running"};
+    conn.execute("UPDATE agent_tasks SET current_step=?1,status=?2,updated_at=CURRENT_TIMESTAMP WHERE id=?3",params![next,task_status,task_id]).map_err(|e|e.to_string())?;
+    log_computer_action(&app,"تحديث تنفيذ مهمة وكيل",&format!("{} — الخطوة {} — {}",task_id,step_index+1,status),if status=="failed" {"error"} else {"success"});
+    Ok(())
+}
+
+#[tauri::command]
+fn set_agent_task_summary(app: AppHandle, task_id: String, summary: String) -> Result<(),String> {
+    if summary.len()>12000 { return Err("التقرير أطول من الحد المسموح.".into()); }
+    let conn=db(&app)?;
+    let changed=conn.execute("UPDATE agent_tasks SET summary=?1,updated_at=CURRENT_TIMESTAMP WHERE id=?2",params![summary,task_id]).map_err(|e|e.to_string())?;
+    if changed==0 { return Err("المهمة غير موجودة.".into()); }
+    Ok(())
+}
+
+#[tauri::command]
+fn resume_agent_task(app: AppHandle, task_id: String) -> Result<Option<AgentTaskStep>,String> {
+    let conn=db(&app)?;
+    let step=conn.query_row("SELECT step_index,title,tool,input_json,status,attempts,result,error FROM agent_task_steps WHERE task_id=?1 AND status IN ('pending','failed','running') ORDER BY step_index LIMIT 1",[&task_id],|r|Ok(AgentTaskStep{step_index:r.get(0)?,title:r.get(1)?,tool:r.get(2)?,input_json:r.get(3)?,status:r.get(4)?,attempts:r.get(5)?,result:r.get(6)?,error:r.get(7)?})).optional().map_err(|e|e.to_string())?;
+    if step.is_some() {
+        conn.execute("UPDATE agent_tasks SET status='running',current_step=?1,updated_at=CURRENT_TIMESTAMP WHERE id=?2",params![step.as_ref().unwrap().step_index,task_id]).map_err(|e|e.to_string())?;
+    }
+    Ok(step)
+}
+
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -1700,7 +1818,7 @@ fn main() {
             Ok(())
         })
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,get_chat_settings,save_chat_settings,export_conversations,import_conversations,list_conversations,create_conversation,rename_conversation,delete_conversation,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file,search_computer_files,copy_computer_file,move_computer_file,rename_computer_file,get_system_resources,open_computer_app,close_computer_app])
+        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,get_chat_settings,save_chat_settings,export_conversations,import_conversations,list_conversations,create_conversation,rename_conversation,delete_conversation,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file,search_computer_files,copy_computer_file,move_computer_file,rename_computer_file,get_system_resources,open_computer_app,close_computer_app,create_agent_task,list_agent_tasks,update_agent_step,set_agent_task_summary,resume_agent_task])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
