@@ -290,4 +290,102 @@ listen("chat-token", (event) => {
   }
 });
 
+
+let computerOverview = null;
+function computerMessage(message) { $("computer-status").textContent = message; }
+function activeComputerPath() { return $("computer-folder").value; }
+async function refreshComputerOverview() {
+  try {
+    computerOverview = await invoke("get_computer_overview");
+    const select = $("computer-folder");
+    const previous = select.value;
+    select.replaceChildren();
+    for (const folder of computerOverview.folders || []) {
+      const option = document.createElement("option");
+      option.value = folder.path;
+      option.textContent = folder.name + (folder.is_default ? " (افتراضي)" : "");
+      select.append(option);
+    }
+    if ([...select.options].some(option => option.value === previous)) select.value = previous;
+    computerMessage("الجهاز: " + computerOverview.computer_name + " — وضع الوصول المحلي للمجلدات المصرح بها.");
+  } catch (error) { computerMessage("تعذر قراءة معلومات الكمبيوتر: " + String(error)); }
+}
+async function showComputerFiles(path) {
+  const items = await invoke("list_computer_files", { path });
+  const root = $("computer-results");
+  root.replaceChildren();
+  for (const item of items) {
+    const row = document.createElement("div");
+    row.className = "computer-file-row";
+    const name = document.createElement("span");
+    name.textContent = (item.is_dir ? "📁 " : "📄 ") + item.name;
+    name.title = item.path;
+    row.append(name);
+    if (!item.is_dir) {
+      const read = document.createElement("button");
+      read.type = "button"; read.textContent = "قراءة";
+      read.addEventListener("click", async () => {
+        try {
+          const content = await invoke("read_computer_text_file", { path:item.path });
+          $("prompt").value += ($("prompt").value ? "\n\n" : "") + "حلل الملف التالي:\n" + content;
+          $("prompt").focus();
+          computerMessage("تم تحميل محتوى الملف إلى المحادثة.");
+        } catch (error) { computerMessage(String(error)); }
+      });
+      const rename = document.createElement("button");
+      rename.type = "button"; rename.textContent = "إعادة تسمية";
+      rename.addEventListener("click", async () => {
+        const next = window.prompt("الاسم الجديد:", item.name);
+        if (!next || !next.trim()) return;
+        try { await invoke("rename_computer_file", { path:item.path, newName:next.trim() }); await showComputerFiles(path); computerMessage("تمت إعادة التسمية."); }
+        catch (error) { computerMessage(String(error)); }
+      });
+      const copy = document.createElement("button");
+      copy.type = "button"; copy.textContent = "نسخ";
+      copy.addEventListener("click", async () => {
+        const destination = window.prompt("المسار الكامل للنسخة الجديدة:");
+        if (!destination) return;
+        try { await invoke("copy_computer_file", { source:item.path, destination }); await showComputerFiles(path); computerMessage("تم نسخ الملف."); }
+        catch (error) { computerMessage(String(error)); }
+      });
+      const move = document.createElement("button");
+      move.type = "button"; move.textContent = "نقل";
+      move.addEventListener("click", async () => {
+        const destination = window.prompt("المسار الكامل للمكان الجديد:");
+        if (!destination) return;
+        try { await invoke("move_computer_file", { source:item.path, destination }); await showComputerFiles(path); computerMessage("تم نقل الملف."); }
+        catch (error) { computerMessage(String(error)); }
+      });
+      row.append(read, rename, copy, move);
+    }
+    root.append(row);
+  }
+  computerMessage("تم عرض " + items.length + " عنصر.");
+}
+$("computer-list-btn").addEventListener("click", async () => {
+  try { await showComputerFiles(activeComputerPath()); } catch (error) { computerMessage(String(error)); }
+});
+$("computer-search-btn").addEventListener("click", async () => {
+  try {
+    const results = await invoke("search_computer_files", { path:activeComputerPath(), query:$("computer-query").value });
+    const root = $("computer-results"); root.replaceChildren();
+    for (const item of results) {
+      const row = document.createElement("div"); row.className = "computer-file-row";
+      const label = document.createElement("span"); label.textContent = (item.is_dir ? "📁 " : "📄 ") + item.name; label.title = item.path;
+      row.append(label);
+      if (!item.is_dir) {
+        const read = document.createElement("button"); read.type = "button"; read.textContent = "قراءة";
+        read.addEventListener("click", async () => {
+          try { const content = await invoke("read_computer_text_file", {path:item.path}); $("prompt").value += ($("prompt").value ? "\n\n" : "") + "حلل الملف التالي:\n" + content; $("prompt").focus(); }
+          catch(error) { computerMessage(String(error)); }
+        });
+        row.append(read);
+      }
+      root.append(row);
+    }
+    computerMessage("نتائج البحث: " + results.length);
+  } catch (error) { computerMessage("فشل البحث: " + String(error)); }
+});
+$("computer-refresh").addEventListener("click", refreshComputerOverview);
+
 initialize();
