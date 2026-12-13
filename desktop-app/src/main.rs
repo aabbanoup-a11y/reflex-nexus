@@ -70,6 +70,14 @@ struct ChatReply {
 }
 
 #[derive(Serialize)]
+struct ConversationInfo {
+    id: String,
+    title: String,
+    updated_at: String,
+    message_count: i64,
+}
+
+#[derive(Serialize)]
 struct LocalMessage {
     role: String,
     content: String,
@@ -460,6 +468,71 @@ fn persist_auto_memories(app: &AppHandle, items: Vec<String>) -> Result<(), Stri
     Ok(())
 }
 
+fn valid_conversation_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+#[tauri::command]
+fn list_conversations(app: AppHandle) -> Result<Vec<ConversationInfo>, String> {
+    let conn = db(&app)?;
+    let mut stmt = conn.prepare(
+        "SELECT c.id,c.title,c.updated_at,(SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id) \
+         FROM conversations c ORDER BY c.updated_at DESC,c.created_at DESC"
+    ).map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], |r| Ok(ConversationInfo {
+        id: r.get(0)?, title: r.get(1)?, updated_at: r.get(2)?, message_count: r.get(3)?
+    })).map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_conversation(app: AppHandle) -> Result<String, String> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?.as_nanos();
+    let id = format!("chat-{now}");
+    let conn = db(&app)?;
+    conn.execute("INSERT INTO conversations(id,title) VALUES(?1,'محادثة جديدة')", [&id])
+        .map_err(|e| e.to_string())?;
+    Ok(id)
+}
+
+#[tauri::command]
+fn rename_conversation(app: AppHandle, id: String, title: String) -> Result<(), String> {
+    if !valid_conversation_id(&id) { return Err("معرّف المحادثة غير صالح".into()); }
+    let value = title.trim();
+    if value.is_empty() || value.chars().count() > 80 { return Err("اسم المحادثة يجب أن يكون بين حرف واحد و80 حرفًا".into()); }
+    let conn = db(&app)?;
+    let changed = conn.execute("UPDATE conversations SET title=?1,updated_at=CURRENT_TIMESTAMP WHERE id=?2", params![value,id])
+        .map_err(|e| e.to_string())?;
+    if changed == 0 { return Err("المحادثة غير موجودة".into()); }
+    Ok(())
+}
+
+#[tauri::command]
+fn delete_conversation(app: AppHandle, id: String) -> Result<(), String> {
+    if !valid_conversation_id(&id) { return Err("معرّف المحادثة غير صالح".into()); }
+    let mut conn = db(&app)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM messages WHERE conversation_id=?1", [&id]).map_err(|e| e.to_string())?;
+    let changed = tx.execute("DELETE FROM conversations WHERE id=?1", [&id]).map_err(|e| e.to_string())?;
+    if changed == 0 { return Err("المحادثة غير موجودة".into()); }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn load_conversation_messages(app: AppHandle, id: String) -> Result<Vec<LocalMessage>, String> {
+    if !valid_conversation_id(&id) { return Err("معرّف المحادثة غير صالح".into()); }
+    let conn = db(&app)?;
+    let mut stmt = conn.prepare(
+        "SELECT role,content FROM messages WHERE conversation_id=?1 ORDER BY id ASC LIMIT 500"
+    ).map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([id], |row| Ok(LocalMessage {
+        role: row.get(0)?, content: row.get(1)?
+    })).map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn load_local_messages(app: AppHandle) -> Result<Vec<LocalMessage>, String> {
     let conn = db(&app)?;
@@ -474,18 +547,23 @@ fn load_local_messages(app: AppHandle) -> Result<Vec<LocalMessage>, String> {
 }
 
 #[tauri::command]
-async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: String) -> Result<ChatReply, String> {
+async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: String, conversation_id: Option<String>) -> Result<ChatReply, String> {
     let message = message.trim().to_string();
     if message.is_empty() { return Err("اكتب رسالة أولًا".into()); }
 
     ensure_server(&app, &state, "qwen-0.5b").await?;
 
-    let conversation_id = "local-default";
+    let conversation_id = conversation_id.unwrap_or_else(|| "local-default".to_string());
+    if !valid_conversation_id(&conversation_id) { return Err("معرّف المحادثة غير صالح".into()); }
     let history = {
         let conn = db(&app)?;
         conn.execute(
             "INSERT OR IGNORE INTO conversations(id,title) VALUES(?1,?2)",
             params![conversation_id, message.chars().take(60).collect::<String>()],
+        ).map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE conversations SET title=CASE WHEN title='محادثة جديدة' THEN ?1 ELSE title END,updated_at=CURRENT_TIMESTAMP WHERE id=?2",
+            params![message.chars().take(60).collect::<String>(), conversation_id],
         ).map_err(|e| e.to_string())?;
         conn.execute(
             "INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'user',?2,'qwen-0.5b')",
@@ -496,7 +574,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
         let mut stmt = conn.prepare(
             "SELECT role,content FROM messages WHERE conversation_id=?1 ORDER BY id DESC LIMIT 16"
         ).map_err(|e| e.to_string())?;
-        let rows = stmt.query_map([conversation_id], |row| {
+        let rows = stmt.query_map([&conversation_id], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         }).map_err(|e| e.to_string())?;
         for row in rows {
@@ -513,7 +591,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
     })];
     messages.extend(history);
     let answer = ask_local(QWEN_PORT, &messages, 512).await?;
-    save_local_assistant_message(&app, conversation_id, &answer, "qwen-0.5b")?;
+    save_local_assistant_message(&app, &conversation_id, &answer, "qwen-0.5b")?;
     Ok(ChatReply { text: answer, model: "Qwen المحلي".into() })
 }
 
@@ -1287,7 +1365,7 @@ fn main() {
             Ok(())
         })
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file])
+        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,list_conversations,create_conversation,rename_conversation,delete_conversation,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
