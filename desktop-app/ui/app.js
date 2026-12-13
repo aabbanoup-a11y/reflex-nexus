@@ -386,6 +386,25 @@ $("computer-search-btn").addEventListener("click", async () => {
     computerMessage("نتائج البحث: " + results.length);
   } catch (error) { computerMessage("فشل البحث: " + String(error)); }
 });
+$("computer-open-app").addEventListener("click", async () => {
+  try {
+    const result = await invoke("open_computer_app", { target:$("computer-app-target").value });
+    computerMessage(result);
+  } catch(error) { computerMessage("تعذر فتح البرنامج: " + String(error)); }
+});
+$("computer-close-app").addEventListener("click", async () => {
+  try {
+    const result = await invoke("close_computer_app", { processName:$("computer-process-name").value });
+    computerMessage(result);
+  } catch(error) { computerMessage("تعذر إغلاق البرنامج: " + String(error)); }
+});
+$("computer-resources").addEventListener("click", async () => {
+  try {
+    const data = await invoke("get_system_resources");
+    $("computer-resource-output").textContent = JSON.stringify(data, null, 2);
+    computerMessage("تم تحديث قراءة موارد النظام.");
+  } catch(error) { computerMessage("تعذر قراءة الموارد: " + String(error)); }
+});
 $("computer-refresh").addEventListener("click", refreshComputerOverview);
 
 initialize();
