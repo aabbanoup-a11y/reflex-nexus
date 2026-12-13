@@ -12,10 +12,10 @@
     "windows": [
       {
         "title": "AbanoubAI Companion",
-        "width": 1180,
-        "height": 780,
-        "minWidth": 860,
-        "minHeight": 620,
+        "width": 980,
+        "height": 720,
+        "minWidth": 640,
+        "minHeight": 520,
         "center": true,
         "resizable": true
       }
@@ -32,12 +32,7 @@
     ],
     "resources": [
       "binaries/llama-server.exe",
-      "binaries/whisper-cli.exe",
-      "binaries/ffmpeg/ffmpeg.exe",
-      "binaries/tesseract/",
-      "binaries/piper/",
-      "binaries/models/",
-      "binaries/whisper/"
+      "binaries/models/"
     ],
     "windows": {
       "nsis": {
