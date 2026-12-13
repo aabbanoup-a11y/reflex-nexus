@@ -267,7 +267,7 @@ importInput.addEventListener("change", async () => {
 $("attach-file").addEventListener("click", () => $("attachment").click());
 $("attachment").addEventListener("change", async () => {
   const file = $("attachment").files?.[0]; if (!file) return;
-  if (file.size > 60 * 1024 * 1024) { $("notice").textContent = "الحد الأقصى 60 ميجابايت."; $("attachment").value = ""; return; }
+  if (file.size > 55 * 1024 * 1024) { $("notice").textContent = "الحد الأقصى 60 ميجابايت."; $("attachment").value = ""; return; }
   $("notice").textContent = "جارٍ استخراج محتوى الملف محليًا...";
   $("attach-file").disabled = true;
   try {
