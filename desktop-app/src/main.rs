@@ -1559,6 +1559,172 @@ fn rename_computer_file(app: AppHandle, path: String, new_name: String) -> Resul
     Ok(result)
 }
 
+
+
+#[tauri::command]
+fn get_system_resources() -> Result<serde_json::Value, String> {
+    #[cfg(windows)]
+    {
+        let script = r#"
+$ErrorActionPreference='Stop'
+$os=Get-CimInstance Win32_OperatingSystem
+$cpu=Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average
+$disk=Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | ForEach-Object {
+  [PSCustomObject]@{drive=$_.DeviceID;size=[double]$_.Size;free=[double]$_.FreeSpace}
+}
+$result=[PSCustomObject]@{
+  cpu_percent=[math]::Round($cpu.Average,1)
+  memory_total_mb=[math]::Round($os.TotalVisibleMemorySize/1024,0)
+  memory_free_mb=[math]::Round($os.FreePhysicalMemory/1024,0)
+  uptime_minutes=[math]::Round(((Get-Date)-$os.LastBootUpTime).TotalMinutes,0)
+  disks=@($disk)
+}
+[Console]::Write((ConvertTo-Json -InputObject $result -Depth 4 -Compress))
+"#;
+        let mut command=Command::new("powershell.exe");
+        command.args(["-NoProfile","-NonInteractive","-Command",script]);
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+        let output=command.output().map_err(|e|format!("تعذر قراءة موارد النظام: {e}"))?;
+        if !output.status.success(){return Err("تعذر قراءة موارد Windows.".into());}
+        serde_json::from_slice::<serde_json::Value>(&output.stdout)
+            .map_err(|e|format!("نتيجة موارد النظام غير صالحة: {e}"))
+    }
+    #[cfg(not(windows))]
+    { Ok(serde_json::json!({"platform":std::env::consts::OS})) }
+}
+
+#[tauri::command]
+fn open_computer_app(app: AppHandle, target: String) -> Result<String, String> {
+    let value=target.trim();
+    if value.is_empty() || value.len()>240 || value.chars().any(|c| c.is_control()) {
+        return Err("اسم البرنامج أو مساره غير صالح.".into());
+    }
+    #[cfg(windows)]
+    {
+        let mut command=Command::new("powershell.exe");
+        command.args(["-NoProfile","-NonInteractive","-Command",
+          "$ErrorActionPreference='Stop'; $v=$env:ABANOUBAI_OPEN_TARGET; if(Test-Path -LiteralPath $v){Start-Process -FilePath $v}else{Start-Process -FilePath $v}; 'تم إرسال طلب التشغيل إلى Windows.'"]);
+        command.env("ABANOUBAI_OPEN_TARGET",value);
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+        let output=command.output().map_err(|e|format!("تعذر تشغيل البرنامج: {e}"))?;
+        if !output.status.success(){return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());}
+        log_computer_action(&app,"فتح برنامج",value,"success");
+        Ok(format!("تم إرسال طلب فتح {value} إلى Windows."))
+    }
+    #[cfg(not(windows))]
+    { let _=(app,value); Err("تشغيل البرامج متاح في نسخة Windows فقط.".into()) }
+}
+
+#[tauri::command]
+fn close_computer_app(app: AppHandle, process_name: String) -> Result<String, String> {
+    let name=process_name.trim();
+    if name.is_empty() || name.len()>100 || !name.chars().all(|c|c.is_ascii_alphanumeric()||c=='_'||c=='-'||c=='.') {
+        return Err("اكتب اسم العملية فقط، دون مسار أو أوامر.".into());
+    }
+    #[cfg(windows)]
+    {
+        let script="$ErrorActionPreference='Stop'; $n=$env:ABANOUBAI_PROCESS_NAME -replace '\\.exe {
+    use super::path_is_within;
+
+    #[test]
+    fn approved_paths_are_limited_to_selected_root() {
+        assert!(path_is_within(
+            "C:\\Users\\Student\\Documents\\notes.txt",
+            "C:\\Users\\Student\\Documents"
+        ));
+        assert!(path_is_within(
+            "c:/users/student/documents",
+            "C:\\Users\\Student\\Documents\\"
+        ));
+        assert!(!path_is_within(
+            "C:\\Users\\Student\\Documents-old\\secrets.txt",
+            "C:\\Users\\Student\\Documents"
+        ));
+        assert!(!path_is_within(
+            "C:\\Windows\\System32",
+            "C:\\Users\\Student\\Documents"
+        ));
+    }
+}
+
+fn main() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let handle=app.handle().clone();
+            if let Err(error)=seed_offline_assets(&handle) { eprintln!("Offline asset staging warning: {error}"); }
+            #[cfg(not(windows))]
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(5));
+                let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_secs() as i64).unwrap_or(0);
+                if let Ok(conn)=db(&handle) {
+                    let due={ let mut stmt=match conn.prepare("SELECT id,title,repeat_seconds FROM scheduled_tasks WHERE enabled=1 AND due_at<=?1") { Ok(s)=>s,Err(_)=>continue };
+                        let rows=match stmt.query_map([now],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?))) { Ok(r)=>r,Err(_)=>continue }; rows.filter_map(Result::ok).collect::<Vec<_>>() };
+                    for (id,title,repeat) in due {
+                        if conn.execute("INSERT INTO task_notifications(task_id,title,fired_at) VALUES(?1,?2,?3)",params![id,title,now]).is_ok() {
+                            let notification_id=conn.last_insert_rowid();
+                            let _=handle.emit("scheduled-task-due",serde_json::json!({"id":notification_id,"task_id":id,"title":title,"fired_at":now}));
+                        }
+                        if repeat>0 { let _=conn.execute("UPDATE scheduled_tasks SET due_at=?1,last_fired=?2 WHERE id=?3",params![now+repeat,now,id]); } else { let _=conn.execute("UPDATE scheduled_tasks SET enabled=0,last_fired=?1 WHERE id=?2",params![now,id]); }
+                    }
+                }
+            });
+            Ok(())
+        })
+        .manage(RuntimeState::default())
+        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,get_chat_settings,save_chat_settings,export_conversations,import_conversations,list_conversations,create_conversation,rename_conversation,delete_conversation,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file,search_computer_files,copy_computer_file,move_computer_file,rename_computer_file,get_system_resources,open_computer_app,close_computer_app])
+        .build(tauri::generate_context!())
+        .expect("error while building AbanoubAI Desktop")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                stop_child(&app_handle.state::<RuntimeState>());
+            }
+        });
+}
+
+#[cfg(test)]
+mod memory_safety_tests {
+    use super::is_sensitive_memory;
+
+    #[test]
+    fn rejects_labeled_credentials_and_secret_prefixes() {
+        for value in [
+            "API key: sk-proj-example",
+            "password = example123",
+            "Bearer eyJhbGciOiJIUzI1NiJ9",
+            "GitHub token ghp_example123",
+            "مفتاح API الخاص بي",
+            "كلمة المرور للحساب",
+        ] {
+            assert!(is_sensitive_memory(value), "should reject: {value}");
+        }
+    }
+
+    #[test]
+    fn rejects_long_digit_sequences_but_keeps_normal_learning_facts() {
+        assert!(is_sensitive_memory("phone number 201234567890"));
+        assert!(!is_sensitive_memory("I prefer short English lessons every day."));
+        assert!(!is_sensitive_memory("The project uses Qwen 0.5B and Llama 1B."));
+    }
+}
+,''; $p=Get-Process -Name $n -ErrorAction SilentlyContinue; if(!$p){'NOT_FOUND'}else{$closed=0; foreach($x in $p){if($x.MainWindowHandle -ne 0 -and $x.CloseMainWindow()){$closed++}}; if($closed -gt 0){'CLOSE_SENT'}else{'NO_WINDOW'}}";
+        let mut command=Command::new("powershell.exe");
+        command.args(["-NoProfile","-NonInteractive","-Command",script]);
+        command.env("ABANOUBAI_PROCESS_NAME",name);
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+        let output=command.output().map_err(|e|format!("تعذر طلب إغلاق البرنامج: {e}"))?;
+        if !output.status.success(){return Err("رفض Windows طلب إغلاق النافذة.".into());}
+        let result=String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let message=match result.as_str(){"NOT_FOUND"=>"لم أجد عملية بهذا الاسم.".to_string(),"NO_WINDOW"=>"العملية تعمل دون نافذة قابلة للإغلاق؛ لم أوقفها بالقوة.".to_string(),_=>"أرسلت طلب إغلاق عادي للنافذة. قد يحتاج البرنامج وقتًا للحفظ.".to_string()};
+        log_computer_action(&app,"إغلاق برنامج",&format!("{name}: {message}"),"success");
+        Ok(message)
+    }
+    #[cfg(not(windows))]
+    { let _=(app,name); Err("إغلاق البرامج متاح في نسخة Windows فقط.".into()) }
+}
+
 #[cfg(test)]
 mod computer_access_tests {
     use super::path_is_within;
