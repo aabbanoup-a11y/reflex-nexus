@@ -76,3 +76,12 @@ footer{display:flex;justify-content:space-between;gap:10px;color:#827c70;font-si
 .computer-panel button:focus-visible,.computer-panel input:focus-visible,.computer-panel select:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 
 .computer-results>strong{font-size:11px;color:var(--gold);padding:8px 2px 2px}
+
+.agent-panel{border:1px solid #4a3a20;border-radius:9px;padding:9px;display:flex;flex-direction:column;gap:8px;background:#0e0d0b}
+.agent-panel summary{cursor:pointer;color:var(--gold);font-size:12px;font-weight:700}
+.agent-panel textarea{width:100%;resize:vertical;min-height:64px;background:#1b1914;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px;font:inherit;font-size:12px}
+.agent-task-list{display:flex;flex-direction:column;gap:8px;max-height:360px;overflow:auto}
+.agent-task-card{display:flex;flex-direction:column;gap:6px;padding:9px;background:#191712;border:1px solid var(--line);border-radius:8px}
+.agent-task-card>strong{font-size:12px;line-height:1.6;color:#eadfc9;overflow-wrap:anywhere}
+.agent-step{font-size:10px;line-height:1.5;color:#c9bea9;overflow-wrap:anywhere}
+.agent-report{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;background:#0c0b09;border:1px solid var(--line);border-radius:7px;padding:8px;font:10px/1.6 ui-monospace,monospace;color:#d8c8a8}
