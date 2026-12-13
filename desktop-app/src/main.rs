@@ -205,7 +205,7 @@ fn db(app: &AppHandle) -> Result<Connection, String> {
     let conn = Connection::open(base.join("abanoubai-local.sqlite3")).map_err(|e| e.to_string())?;
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
-         PRAGMA foreign_keys=ON;
+         PRAGMA synchronous=FULL;\n         PRAGMA busy_timeout=5000;\n         PRAGMA foreign_keys=ON;
          CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS conversations(
            id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
