@@ -9,27 +9,38 @@
 <body>
   <main class="app">
     <header class="topbar">
-      <div class="brand"><span class="mark">A</span><div><strong>AbanoubAI</strong><small>محادثة محلية</small></div></div>
+      <div class="brand"><span class="mark">A</span><div><strong>AbanoubAI</strong><small>مساعدك المحلي</small></div></div>
       <span id="connection" class="status">محلي</span>
     </header>
-    <section id="setup" class="setup" hidden>
-      <div class="orb">A</div>
-      <h1>مرحبًا بك في AbanoubAI</h1>
-      <p>لتشغيل الشات لأول مرة، نزّل نموذج Qwen المحلي. بعد اكتمال التنزيل يمكنك استخدامه دون إنترنت.</p>
-      <div class="model-line"><strong>Qwen2.5 0.5B Instruct</strong><span>حوالي 398 ميجابايت</span></div>
-      <div class="progress"><span id="progress"></span></div>
-      <p id="download-status" class="muted">النموذج غير مثبت بعد.</p>
-      <button id="download" class="primary">تنزيل النموذج المحلي</button>
-    </section>
-    <section id="chat" class="chat" aria-label="المحادثة">
-      <div id="welcome" class="welcome"><div class="orb">A</div><h1>كيف أقدر أساعدك؟</h1><p>اكتب بالعربية أو الإنجليزية، وسيجيبك نموذج Qwen المحلي.</p></div>
-    </section>
-    <div id="notice" class="notice" role="status"></div>
-    <form id="composer" class="composer">
-      <textarea id="prompt" rows="2" placeholder="اكتب رسالتك هنا..." aria-label="رسالتك" disabled></textarea>
-      <button id="send" class="primary" type="submit" disabled>إرسال</button>
-    </form>
-    <footer><span id="runtime-status">جارٍ تجهيز التطبيق...</span><span>تُحفظ المحادثة على هذا الجهاز</span></footer>
+    <div class="workspace">
+      <aside class="history-panel" aria-label="سجل المحادثات">
+        <button id="new-chat" class="new-chat">+ محادثة جديدة</button>
+        <input id="history-search" class="history-search" type="search" placeholder="ابحث في محادثاتك..." aria-label="ابحث في المحادثات">
+        <div class="history-heading">محادثاتك المحفوظة</div>
+        <nav id="history-list" class="history-list"></nav>
+      </aside>
+      <section class="chat-column">
+        <section id="setup" class="setup" hidden>
+          <div class="orb">A</div>
+          <h1>مرحبًا بك في AbanoubAI</h1>
+          <p>نزّل نموذج Qwen المحلي لأول مرة. بعد اكتمال التنزيل يمكنك استخدامه دون إنترنت.</p>
+          <div class="model-line"><strong>Qwen2.5 0.5B Instruct</strong><span>حوالي 398 ميجابايت</span></div>
+          <div class="progress"><span id="progress"></span></div>
+          <p id="download-status" class="muted">النموذج غير مثبت بعد.</p>
+          <button id="download" class="primary">تنزيل النموذج المحلي</button>
+        </section>
+        <div class="conversation-heading"><h1 id="conversation-title">محادثة جديدة</h1><span>Qwen محلي</span></div>
+        <section id="chat" class="chat" aria-label="المحادثة">
+          <div id="welcome" class="welcome"><div class="orb">A</div><h2>كيف أقدر أساعدك؟</h2><p>اكتب بالعربية أو الإنجليزية، وسيجيبك نموذج Qwen المحلي.</p></div>
+        </section>
+        <div id="notice" class="notice" role="status"></div>
+        <form id="composer" class="composer">
+          <textarea id="prompt" rows="2" placeholder="اكتب رسالتك هنا..." aria-label="رسالتك" disabled></textarea>
+          <button id="send" class="primary" type="submit" disabled>إرسال</button>
+        </form>
+        <footer><span id="runtime-status">جارٍ تجهيز التطبيق...</span><span>محادثاتك محفوظة على هذا الجهاز</span></footer>
+      </section>
+    </div>
   </main>
   <script src="./app.js"></script>
 </body>
