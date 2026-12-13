@@ -378,6 +378,26 @@ $("computer-revoke-folder").addEventListener("click", async () => {
     computerMessage("تم إلغاء وصول التطبيق إلى المجلد المحدد.");
   } catch(error) { computerMessage("تعذر إلغاء الوصول: " + String(error)); }
 });
+$("computer-copy").addEventListener("click", async () => {
+  try {
+    await invoke("copy_computer_file", {source:$("computer-source-path").value, destination:$("computer-target-path").value});
+    computerMessage("اكتملت عملية النسخ.");
+  } catch(error) { computerMessage("فشل النسخ: " + String(error)); }
+});
+$("computer-move").addEventListener("click", async () => {
+  try {
+    await invoke("move_computer_file", {source:$("computer-source-path").value, destination:$("computer-target-path").value});
+    computerMessage("اكتملت عملية النقل.");
+    await refreshComputerOverview();
+  } catch(error) { computerMessage("فشل النقل: " + String(error)); }
+});
+$("computer-rename").addEventListener("click", async () => {
+  try {
+    const path = await invoke("rename_computer_file", {path:$("computer-source-path").value, newName:$("computer-new-name").value});
+    $("computer-source-path").value = path;
+    computerMessage("تمت إعادة التسمية.");
+  } catch(error) { computerMessage("فشلت إعادة التسمية: " + String(error)); }
+});
 $("computer-list-btn").addEventListener("click", async () => {
   try { await showComputerFiles(activeComputerPath()); } catch (error) { computerMessage(String(error)); }
 });
