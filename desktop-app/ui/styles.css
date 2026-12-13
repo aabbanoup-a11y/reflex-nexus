@@ -71,3 +71,6 @@ footer{display:flex;justify-content:space-between;gap:10px;color:#827c70;font-si
 .computer-file-row{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:7px;background:#191712;border-radius:8px;font-size:11px}
 .computer-file-row span{flex:1;min-width:100px;overflow-wrap:anywhere;color:#e8dfd0}
 .computer-panel .muted{font-size:11px;line-height:1.6;color:var(--muted)}
+
+.computer-resource-output{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;background:#0c0b09;color:#d7c69f;border:1px solid var(--line);border-radius:8px;padding:9px;font:11px/1.6 ui-monospace,monospace}
+.computer-panel button:focus-visible,.computer-panel input:focus-visible,.computer-panel select:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
