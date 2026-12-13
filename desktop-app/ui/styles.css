@@ -43,3 +43,21 @@ footer{display:flex;justify-content:space-between;gap:10px;color:#827c70;font-si
 [hidden]{display:none!important}
 @media(max-width:760px){.app{padding:12px}.workspace{gap:9px}.history-panel{width:190px;padding:9px}.history-actions{display:none}.bubble{max-width:95%}}
 @media(max-width:560px){.workspace{flex-direction:column}.history-panel{width:100%;max-height:165px}.history-list{display:flex;flex-direction:row;overflow-x:auto}.history-row{min-width:150px}.history-heading{display:none}.history-panel{gap:7px}.chat{padding:12px 2px}footer{font-size:10px}}
+
+.top-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.toolbar-button{background:#171510;border:1px solid var(--line);border-radius:9px;color:#d9c9a4;padding:8px 10px;font:inherit;font-size:11px;cursor:pointer}
+.toolbar-button:hover{border-color:#80632d;color:var(--gold)}
+.toolbar-button:disabled{opacity:.5;cursor:not-allowed}
+.attach-button{align-self:stretch;white-space:nowrap}
+.settings-dialog{width:min(92vw,460px);border:1px solid #574322;border-radius:18px;background:#11100d;color:var(--text);padding:22px;box-shadow:0 20px 80px #000b}
+.settings-dialog::backdrop{background:#000b;backdrop-filter:blur(3px)}
+.settings-dialog form{display:flex;flex-direction:column;gap:17px}
+.dialog-heading{display:flex;align-items:center;justify-content:space-between}
+.dialog-heading h2{font-size:18px;margin:0}
+.settings-dialog label{display:flex;flex-direction:column;gap:8px;font-size:13px;color:#e7dcc8}
+.settings-dialog output{color:var(--gold);font-variant-numeric:tabular-nums}
+.settings-dialog select{width:100%;background:#1b1914;color:var(--text);border:1px solid var(--line);border-radius:9px;padding:10px;font:inherit}
+.settings-dialog input[type=range]{width:100%;accent-color:var(--gold)}
+.settings-dialog .muted{line-height:1.8;color:var(--muted);font-size:12px}
+@media(max-width:760px){.top-actions{gap:4px}.top-actions .toolbar-button{padding:7px;font-size:10px}.status{padding:6px 8px;font-size:10px}}
+@media(max-width:560px){.topbar{align-items:flex-start;gap:8px}.top-actions{justify-content:flex-end}.top-actions .status{display:none}.attach-button{font-size:10px;padding:8px}.composer{gap:5px}}
