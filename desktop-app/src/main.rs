@@ -506,6 +506,7 @@ fn save_local_assistant_message(
         "INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'assistant',?2,?3)",
         params![conversation_id, content, model_id],
     ).map_err(|e| e.to_string())?;
+    conn.execute("UPDATE conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=?1", [conversation_id]).map_err(|e| e.to_string())?;
     Ok(())
 }
 
