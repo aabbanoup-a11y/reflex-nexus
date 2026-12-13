@@ -74,3 +74,5 @@ footer{display:flex;justify-content:space-between;gap:10px;color:#827c70;font-si
 
 .computer-resource-output{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;background:#0c0b09;color:#d7c69f;border:1px solid var(--line);border-radius:8px;padding:9px;font:11px/1.6 ui-monospace,monospace}
 .computer-panel button:focus-visible,.computer-panel input:focus-visible,.computer-panel select:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+
+.computer-results>strong{font-size:11px;color:var(--gold);padding:8px 2px 2px}
