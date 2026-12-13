@@ -63,6 +63,32 @@ struct RuntimeState {
     children: Mutex<HashMap<String, Child>>,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+struct ChatSettings {
+    temperature: f32,
+    max_tokens: u32,
+    context_messages: u32,
+    threads: u32,
+}
+impl Default for ChatSettings {
+    fn default() -> Self { Self { temperature: 0.35, max_tokens: 384, context_messages: 12, threads: 2 } }
+}
+
+#[derive(Serialize, Deserialize)]
+struct ConversationBackupItem {
+    id: String,
+    title: String,
+    messages: Vec<ConversationBackupMessage>,
+}
+#[derive(Serialize, Deserialize)]
+struct ConversationBackupMessage { role: String, content: String }
+#[derive(Serialize, Deserialize)]
+struct ConversationBackup {
+    format: String,
+    version: u32,
+    conversations: Vec<ConversationBackupItem>,
+}
+
 #[derive(Serialize)]
 struct ChatReply {
     text: String,
@@ -180,6 +206,7 @@ fn db(app: &AppHandle) -> Result<Connection, String> {
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA foreign_keys=ON;
+         CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS conversations(
            id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -374,7 +401,7 @@ async fn ensure_server(app: &AppHandle, state: &RuntimeState, id: &str) -> Resul
         let exe = server_path(app)?;
         let mut command = Command::new(exe);
         command.arg("--model").arg(&path).arg("--host").arg("127.0.0.1").arg("--port").arg(port.to_string())
-            .arg("--ctx-size").arg("1024").arg("--threads").arg("2").arg("--threads-batch").arg("2")
+            .arg("--ctx-size").arg("1024").arg("--threads").arg("2").arg("--threads-batch").arg("2").arg("--mlock").arg("0")
             .arg("--n-gpu-layers").arg("0").arg("--no-webui");
         if id == "qwen3-0.6b" { command.arg("--jinja"); }
         let child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
@@ -392,14 +419,54 @@ async fn ensure_server(app: &AppHandle, state: &RuntimeState, id: &str) -> Resul
     Err(format!("النموذج {} لم يبدأ خلال 30 ثانية. تحقق من ذاكرة الجهاز.", model.name))
 }
 
-async fn ask_local(port: u16, messages: &[serde_json::Value], max_tokens: u32) -> Result<String, String> {
-    let client = Client::builder().timeout(Duration::from_secs(240)).build().map_err(|e| e.to_string())?;
-    let result = client.post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
-        .json(&serde_json::json!({"model":"local-model","messages":messages,"temperature":0.35,"max_tokens":max_tokens,"stream":false}))
+async fn ask_local(
+    app: &AppHandle,
+    port: u16,
+    messages: &[serde_json::Value],
+    settings: &ChatSettings,
+    conversation_id: &str,
+) -> Result<String, String> {
+    let client = Client::builder().timeout(Duration::from_secs(300)).build().map_err(|e| e.to_string())?;
+    let mut response = client.post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
+        .json(&serde_json::json!({
+            "model":"local-model","messages":messages,"temperature":settings.temperature,
+            "max_tokens":settings.max_tokens,"stream":true
+        }))
         .send().await.map_err(|e| format!("فشل الاتصال بالنموذج على المنفذ {port}: {e}"))?;
-    if !result.status().is_success() { return Err(format!("المحرك المحلي أعاد الحالة {}", result.status())); }
-    let body: serde_json::Value = result.json().await.map_err(|e| e.to_string())?;
-    let answer = body["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string();
+    if !response.status().is_success() { return Err(format!("المحرك المحلي أعاد الحالة {}", response.status())); }
+    let mut buffer = String::new();
+    let mut answer = String::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| format!("انقطع تدفق النموذج: {e}"))? {
+        buffer.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(pos) = buffer.find('\n') {
+            let line = buffer[..pos].trim().to_string();
+            buffer.drain(..=pos);
+            let Some(data) = line.strip_prefix("data:") else { continue; };
+            let data = data.trim();
+            if data == "[DONE]" { break; }
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(data) {
+                if let Some(delta) = value["choices"][0]["delta"]["content"].as_str() {
+                    if !delta.is_empty() {
+                        answer.push_str(delta);
+                        let _ = app.emit("chat-token", serde_json::json!({"conversation_id":conversation_id,"delta":delta}));
+                    }
+                }
+            }
+        }
+    }
+    if !buffer.trim().is_empty() {
+        for line in buffer.lines() {
+            if let Some(data) = line.trim().strip_prefix("data:") {
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(data.trim()) {
+                    if let Some(delta) = value["choices"][0]["delta"]["content"].as_str() {
+                        answer.push_str(delta);
+                        let _ = app.emit("chat-token", serde_json::json!({"conversation_id":conversation_id,"delta":delta}));
+                    }
+                }
+            }
+        }
+    }
+    let answer = answer.trim().to_string();
     if answer.is_empty() { return Err("النموذج لم يُنتج ردًا".into()); }
     Ok(answer)
 }
@@ -470,6 +537,70 @@ fn persist_auto_memories(app: &AppHandle, items: Vec<String>) -> Result<(), Stri
 
 fn valid_conversation_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+#[tauri::command]
+fn get_chat_settings(app: AppHandle) -> Result<ChatSettings, String> {
+    let conn = db(&app)?;
+    let value: Option<String> = conn.query_row("SELECT value FROM app_settings WHERE key='chat'", [], |r| r.get(0)).optional().map_err(|e| e.to_string())?;
+    match value { Some(json) => serde_json::from_str(&json).map_err(|e| format!("إعدادات المحادثة تالفة: {e}")), None => Ok(ChatSettings::default()) }
+}
+
+#[tauri::command]
+fn save_chat_settings(app: AppHandle, settings: ChatSettings) -> Result<(), String> {
+    if !settings.temperature.is_finite() || !(0.0..=1.5).contains(&settings.temperature) { return Err("درجة الحرارة يجب أن تكون بين 0 و1.5".into()); }
+    if !(64..=768).contains(&settings.max_tokens) { return Err("الحد الأقصى للرد يجب أن يكون بين 64 و768".into()); }
+    if !(2..=16).contains(&settings.context_messages) { return Err("عدد رسائل السياق يجب أن يكون بين 2 و16".into()); }
+    if !(1..=4).contains(&settings.threads) { return Err("عدد خيوط المعالج يجب أن يكون بين 1 و4".into()); }
+    let json = serde_json::to_string(&settings).map_err(|e| e.to_string())?;
+    db(&app)?.execute("INSERT OR REPLACE INTO app_settings(key,value) VALUES('chat',?1)", [&json]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn export_conversations(app: AppHandle) -> Result<String, String> {
+    let conn = db(&app)?;
+    let mut stmt = conn.prepare("SELECT id,title FROM conversations ORDER BY created_at,id").map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(|e| e.to_string())?;
+    let mut conversations = Vec::new();
+    for row in rows {
+        let (id,title)=row.map_err(|e| e.to_string())?;
+        let mut messages_stmt=conn.prepare("SELECT role,content FROM messages WHERE conversation_id=?1 ORDER BY id").map_err(|e| e.to_string())?;
+        let messages=messages_stmt.query_map([&id],|r|Ok(ConversationBackupMessage{role:r.get(0)?,content:r.get(1)?})).map_err(|e|e.to_string())?
+            .collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
+        conversations.push(ConversationBackupItem{id,title,messages});
+    }
+    serde_json::to_string_pretty(&ConversationBackup{format:"abanoubai-conversation-backup".into(),version:1,conversations}).map_err(|e|e.to_string())
+}
+
+#[tauri::command]
+fn import_conversations(app: AppHandle, backup_json: String) -> Result<usize, String> {
+    if backup_json.len()>50_000_000 { return Err("ملف المحادثات أكبر من الحد المسموح (50MB)".into()); }
+    let backup:ConversationBackup=serde_json::from_str(&backup_json).map_err(|e|format!("ملف المحادثات غير صالح: {e}"))?;
+    if backup.format!="abanoubai-conversation-backup" || backup.version!=1 { return Err("صيغة النسخة الاحتياطية غير مدعومة".into()); }
+    if backup.conversations.len()>10000 { return Err("عدد المحادثات يتجاوز الحد المسموح".into()); }
+    for conv in &backup.conversations {
+        if conv.title.trim().is_empty() || conv.title.chars().count()>80 || conv.messages.len()>5000 { return Err("تحتوي النسخة على محادثة غير صالحة أو كبيرة جدًا".into()); }
+        for msg in &conv.messages {
+            if !["user","assistant"].contains(&msg.role.as_str()) || msg.content.len()>1_000_000 { return Err("تحتوي النسخة على رسالة غير صالحة".into()); }
+        }
+    }
+    let mut conn=db(&app)?;
+    let tx=conn.transaction().map_err(|e|e.to_string())?;
+    for conv in &backup.conversations {
+        let safe_id=format!("import-{}",conv.id.chars().filter(|c|c.is_ascii_alphanumeric()||*c=='-'||*c=='_').take(60).collect::<String>());
+        tx.execute("INSERT OR IGNORE INTO conversations(id,title) VALUES(?1,?2)",params![safe_id,conv.title]).map_err(|e|e.to_string())?;
+        let mut exists_stmt=tx.prepare("SELECT COUNT(*) FROM messages WHERE conversation_id=?1").map_err(|e|e.to_string())?;
+        let count:i64=exists_stmt.query_row([&safe_id],|r|r.get(0)).map_err(|e|e.to_string())?;
+        drop(exists_stmt);
+        if count==0 {
+            for msg in &conv.messages {
+                tx.execute("INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,?2,?3,'imported')",params![safe_id,msg.role,msg.content]).map_err(|e|e.to_string())?;
+            }
+        }
+    }
+    tx.commit().map_err(|e|e.to_string())?;
+    Ok(backup.conversations.len())
 }
 
 #[tauri::command]
@@ -555,6 +686,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
 
     let conversation_id = conversation_id.unwrap_or_else(|| "local-default".to_string());
     if !valid_conversation_id(&conversation_id) { return Err("معرّف المحادثة غير صالح".into()); }
+    let settings = get_chat_settings(app.clone())?;
     let history = {
         let conn = db(&app)?;
         conn.execute(
@@ -572,9 +704,9 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
 
         let mut history = Vec::<serde_json::Value>::new();
         let mut stmt = conn.prepare(
-            "SELECT role,content FROM messages WHERE conversation_id=?1 ORDER BY id DESC LIMIT 16"
+            "SELECT role,content FROM messages WHERE conversation_id=?1 ORDER BY id DESC LIMIT ?2"
         ).map_err(|e| e.to_string())?;
-        let rows = stmt.query_map([&conversation_id], |row| {
+        let rows = stmt.query_map(params![&conversation_id, settings.context_messages as i64], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         }).map_err(|e| e.to_string())?;
         for row in rows {
@@ -590,7 +722,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
         "content": "أنت مساعد محلي مفيد. أجب بلغة المستخدم نفسها، بالعربية أو الإنجليزية، وبأسلوب واضح ومباشر. لا تدّع الاتصال بالإنترنت أو تنفيذ إجراءات خارج هذا التطبيق."
     })];
     messages.extend(history);
-    let answer = ask_local(QWEN_PORT, &messages, 512).await?;
+    let answer = ask_local(&app, QWEN_PORT, &messages, &settings, &conversation_id).await?;
     save_local_assistant_message(&app, &conversation_id, &answer, "qwen-0.5b")?;
     Ok(ChatReply { text: answer, model: "Qwen المحلي".into() })
 }
@@ -1365,7 +1497,7 @@ fn main() {
             Ok(())
         })
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,list_conversations,create_conversation,rename_conversation,delete_conversation,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file])
+        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,get_chat_settings,save_chat_settings,export_conversations,import_conversations,list_conversations,create_conversation,rename_conversation,delete_conversation,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
