@@ -2,6 +2,10 @@ name: AbanoubAI Windows Local Chat
 
 on:
   workflow_call:
+  pull_request:
+    paths:
+      - 'desktop-app/**'
+      - '.github/workflows/windows-desktop.yml'
   push:
     tags: ["desktop-v*"]
   workflow_dispatch:
