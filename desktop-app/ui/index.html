@@ -20,6 +20,14 @@
         <nav id="history-list" class="history-list"></nav>
         <section class="computer-panel" aria-label="أدوات الكمبيوتر المحلية">
           <h2>الكمبيوتر المحلي</h2>
+          <details class="agent-panel" open>
+            <summary>وكيل تنفيذ مهام Windows</summary>
+            <p class="muted">اكتب هدفًا واضحًا. سيحوّله Qwen إلى خطوات، ثم ينفذ الأدوات المحلية المسموح بها ويحفظ التقدم لاستئنافه لاحقًا.</p>
+            <textarea id="agent-goal" rows="3" placeholder="مثال: ابحث عن ملفات PDF داخل مجلد المستندات واعرض أسماءها."></textarea>
+            <button id="agent-plan-run" class="toolbar-button" type="button">خطّط ونفّذ</button>
+            <div id="agent-status" class="muted" role="status"></div>
+            <div id="agent-task-list" class="agent-task-list"></div>
+          </details>
           <select id="computer-folder" aria-label="مجلد الكمبيوتر"></select><div class="computer-search"><button id="computer-add-folder" type="button">إضافة مجلد</button><button id="computer-revoke-folder" type="button">إلغاء وصول المجلد</button></div>
           <div class="computer-search"><input id="computer-query" type="search" placeholder="ابحث عن ملف أو مجلد"><button id="computer-search-btn" type="button">بحث</button></div>
           <button id="computer-list-btn" class="toolbar-button" type="button">عرض الملفات</button>
