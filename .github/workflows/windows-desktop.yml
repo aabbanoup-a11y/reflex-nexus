@@ -109,6 +109,12 @@ jobs:
         run: npm run build --prefix ui
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
+      - name: Stage Windows application icon
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force desktop-app/icons | Out-Null
+          Copy-Item public/favicon.ico desktop-app/icons/icon.ico -Force
+          if ((Get-Item desktop-app/icons/icon.ico).Length -lt 1024) { throw 'Windows application icon is missing or invalid' }
       - name: Build Windows MSI and NSIS installer
         working-directory: desktop-app
         run: cargo tauri build --bundles msi,nsis
