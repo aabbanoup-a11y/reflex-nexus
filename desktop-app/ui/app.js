@@ -405,6 +405,48 @@ $("computer-resources").addEventListener("click", async () => {
     computerMessage("تم تحديث قراءة موارد النظام.");
   } catch(error) { computerMessage("تعذر قراءة الموارد: " + String(error)); }
 });
+$("computer-show-apps").addEventListener("click", async () => {
+  try {
+    const data = await invoke("get_computer_overview");
+    const root = $("computer-results"); root.replaceChildren();
+    const sections = [
+      ["البرامج المثبتة", data.installed_apps || [], item => item.name + (item.version ? " — " + item.version : "")],
+      ["برامج قائمة ابدأ", data.start_apps || [], item => item.name],
+      ["النوافذ والعمليات المفتوحة", data.running_apps || [], item => item.name + " — " + item.window + " (PID " + item.pid + ")"]
+    ];
+    for (const [title, items, render] of sections) {
+      const heading = document.createElement("strong"); heading.textContent = title + " (" + items.length + ")";
+      root.append(heading);
+      for (const item of items.slice(0, 80)) {
+        const row = document.createElement("div"); row.className = "computer-file-row";
+        const label = document.createElement("span"); label.textContent = render(item); row.append(label);
+        if (item.name && item.source === "Start Menu" && item.app_id) {
+          const launch = document.createElement("button"); launch.type = "button"; launch.textContent = "فتح";
+          launch.addEventListener("click", async () => {
+            try { computerMessage(await invoke("open_computer_app", {target:item.app_id})); }
+            catch(error) { computerMessage(String(error)); }
+          });
+          row.append(launch);
+        }
+        root.append(row);
+      }
+    }
+    computerMessage("تم جلب جرد البرامج والنوافذ المفتوحة.");
+  } catch(error) { computerMessage("تعذر جلب البرامج: " + String(error)); }
+});
+$("computer-show-log").addEventListener("click", async () => {
+  try {
+    const events = await invoke("list_activity_events", {limit:100});
+    const root = $("computer-results"); root.replaceChildren();
+    for (const event of events) {
+      const row = document.createElement("div"); row.className = "computer-file-row";
+      const label = document.createElement("span");
+      label.textContent = "[" + event.created_at + "] " + event.title + " — " + event.detail + " — " + event.status;
+      row.append(label); root.append(row);
+    }
+    computerMessage("سجل النشاط: " + events.length + " حدث.");
+  } catch(error) { computerMessage("تعذر قراءة سجل النشاط: " + String(error)); }
+});
 $("computer-refresh").addEventListener("click", refreshComputerOverview);
 
 initialize();
