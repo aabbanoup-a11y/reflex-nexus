@@ -42,7 +42,7 @@ jobs:
           -DLLAMA_BUILD_TOOLS=OFF
           -DLLAMA_BUILD_COMMON=ON
           -DLLAMA_BUILD_UI=OFF
-                    -DBUILD_SHARED_LIBS=OFF
+          -DBUILD_SHARED_LIBS=OFF
           -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
       - name: Build llama-server
         run: cmake --build build/llama --config Release --parallel 2
