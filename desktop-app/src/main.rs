@@ -2029,6 +2029,7 @@ mod agent_planning_tests {
     fn accepts_only_allowlisted_windows_tools() {
         assert!(valid_agent_tool("list_computer_files"));
         assert!(valid_agent_tool("get_system_resources"));
+        assert!(valid_agent_tool("close_computer_app"));
         assert!(!valid_agent_tool("run_powershell"));
         assert!(!valid_agent_tool("delete_computer_file"));
     }
