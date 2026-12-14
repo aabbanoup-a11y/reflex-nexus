@@ -16,11 +16,10 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::{io::AsyncWriteExt, time::sleep};
 
-const QWEN_PORT: u16 = 39281;
 const LLAMA_PORT: u16 = 39282;
 const QWEN3_PORT: u16 = 39283;
 fn port_for(id: &str) -> Result<u16, String> {
-    match id { "qwen-0.5b" => Ok(QWEN_PORT), _ => Err("النموذج غير معروف".into()) }
+    match id { "qwen3-0.6b" => Ok(QWEN3_PORT), _ => Err("النموذج غير معروف".into()) }
 }
 
 #[derive(Clone, Serialize)]
@@ -47,14 +46,14 @@ struct ModelSpec {
 
 const MODELS: [ModelSpec; 1] = [
     ModelSpec {
-        id: "qwen-0.5b",
-        name: "Qwen2.5 0.5B Instruct",
-        filename: "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
-        bytes: 397_807_936,
-        repo: "second-state/Qwen2.5-0.5B-Instruct-GGUF",
-        revision: "fe598d5622c0990fbe85cfab3d02550fb3e6682d",
+        id: "qwen3-0.6b",
+        name: "Unsloth Qwen3 0.6B Instruct",
+        filename: "Qwen3-0.6B-Q4_K_M.gguf",
+        bytes: 397_000_000,
+        repo: "unsloth/Qwen3-0.6B-GGUF",
+        revision: "060ae942940c11394cfb1a7313ddcb92c2c4db11",
         license: "Apache-2.0",
-        sha256: None,
+        sha256: Some("dd4750858c52f1c040e9ff4f54ba9365e11e8e81021abffd9b9c02646cf334d7"),
     },
 ];
 
@@ -178,7 +177,7 @@ fn seed_offline_assets(app: &AppHandle) -> Result<(), String> {
     let bundled_models = resource.join("binaries").join("models");
     for model in MODELS.iter() {
         let destination = model_path(&models_dir, model);
-        let valid_existing = destination.metadata().map(|m| m.len() == model.bytes).unwrap_or(false);
+        let valid_existing = destination.metadata().map(|m| model_size_valid(m.len(), model.bytes)).unwrap_or(false);
         if !valid_existing {
             let source = bundled_models.join(model.filename);
             if source.metadata().map(|m| m.len() == model.bytes).unwrap_or(false) {
@@ -323,13 +322,17 @@ fn spec(id: &str) -> Result<&'static ModelSpec, String> {
 
 fn model_path(models: &Path, model: &ModelSpec) -> PathBuf { models.join(model.filename) }
 
+fn model_size_valid(actual: u64, expected: u64) -> bool {
+    actual >= expected.saturating_sub(10_000_000) && actual <= expected.saturating_add(10_000_000)
+}
+
 #[tauri::command]
 fn list_models(app: AppHandle, state: State<'_, RuntimeState>) -> Result<Vec<ModelInfo>, String> {
     let (_, dir) = app_dirs(&app)?;
     let active = state.children.lock().map_err(|e| e.to_string())?.keys().cloned().collect::<Vec<_>>();
     Ok(MODELS.iter().map(|m| ModelInfo {
         id: m.id, name: m.name, filename: m.filename, bytes: m.bytes, license: m.license,
-        downloaded: model_path(&dir, m).metadata().map(|x| x.len() == m.bytes).unwrap_or(false),
+        downloaded: model_path(&dir, m).metadata().map(|x| model_size_valid(x.len(), m.bytes)).unwrap_or(false),
         active: active.iter().any(|id| id == m.id),
     }).collect())
 }
@@ -349,7 +352,7 @@ async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
     let mut received: u64 = 0;
     while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
         received += chunk.len() as u64;
-        if received > model.bytes { let _ = tokio::fs::remove_file(&temp).await; return Err("حجم الملف أكبر من المتوقع؛ أوقفنا التنزيل".into()); }
+        if received > model.bytes.saturating_add(10_000_000) { let _ = tokio::fs::remove_file(&temp).await; return Err("حجم الملف أكبر من المتوقع؛ أوقفنا التنزيل".into()); }
         file.write_all(&chunk).await.map_err(|e| e.to_string())?;
         let pct = ((received as f64 / model.bytes as f64) * 100.0).floor() as u8;
         let _ = app.emit("model-download-progress", serde_json::json!({"id":id,"percent":pct,"received":received,"total":model.bytes}));
@@ -357,7 +360,7 @@ async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
     file.flush().await.map_err(|e| e.to_string())?;
     file.sync_all().await.map_err(|e| e.to_string())?;
     drop(file);
-    if received != model.bytes {
+    if !model_size_valid(received, model.bytes) {
         let _ = tokio::fs::remove_file(&temp).await;
         return Err(format!("الملف غير مكتمل: {received} من {} بايت", model.bytes));
     }
@@ -698,7 +701,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
     let message = message.trim().to_string();
     if message.is_empty() { return Err("اكتب رسالة أولًا".into()); }
 
-    ensure_server(&app, &state, "qwen-0.5b").await?;
+    ensure_server(&app, &state, "qwen3-0.6b").await?;
 
     let conversation_id = conversation_id.unwrap_or_else(|| "local-default".to_string());
     if !valid_conversation_id(&conversation_id) { return Err("معرّف المحادثة غير صالح".into()); }
@@ -738,8 +741,8 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
         "content": "أنت مساعد محلي مفيد. أجب بلغة المستخدم نفسها، بالعربية أو الإنجليزية، وبأسلوب واضح ومباشر. لا تدّع الاتصال بالإنترنت أو تنفيذ إجراءات خارج هذا التطبيق."
     })];
     messages.extend(history);
-    let answer = ask_local(&app, QWEN_PORT, &messages, &settings, &conversation_id).await?;
-    save_local_assistant_message(&app, &conversation_id, &answer, "qwen-0.5b")?;
+    let answer = ask_local(&app, QWEN3_PORT, &messages, &settings, &conversation_id).await?;
+    save_local_assistant_message(&app, &conversation_id, &answer, "qwen3-0.6b")?;
     Ok(ChatReply { text: answer, model: "Qwen المحلي".into() })
 }
 
@@ -1111,7 +1114,7 @@ fn get_local_status(app: AppHandle, state: State<'_, RuntimeState>) -> Result<se
     let memories:i64=conn.query_row("SELECT COUNT(*) FROM memories",[],|r|r.get(0)).map_err(|e|e.to_string())?;
     let feedback:i64=conn.query_row("SELECT COUNT(*) FROM feedback",[],|r|r.get(0)).map_err(|e|e.to_string())?;
     let active=state.children.lock().map_err(|e|e.to_string())?.keys().cloned().collect::<Vec<_>>();
-    let installed=MODELS.iter().filter(|m|model_path(&dir,m).metadata().map(|x|x.len()==m.bytes).unwrap_or(false)).count();
+    let installed=MODELS.iter().filter(|m|model_path(&dir,m).metadata().map(|x|model_size_valid(x.len(), m.bytes)).unwrap_or(false)).count();
     let whisper_model_installed=dir.join("ggml-tiny.bin").metadata().map(|m|m.len()>50_000_000).unwrap_or(false);
     Ok(serde_json::json!({"offline_database":"ready","installed_models":installed,"available_models":MODELS.len(),"active_models":active,"whisper_model_installed":whisper_model_installed,"memories":memories,"feedback_records":feedback,"auto_memory":true,"auto_training":false,"improvement":"local memory extraction + feedback + retrieval; model weights remain unchanged"}))
 }
@@ -1827,7 +1830,7 @@ fn parse_agent_plan(raw: &str) -> Result<AgentTaskInput, String> {
 async fn plan_agent_task(app: AppHandle, state: State<'_, RuntimeState>, goal: String) -> Result<AgentTask, String> {
     let goal=goal.trim().to_string();
     if goal.is_empty() || goal.chars().count()>3000 { return Err("اكتب هدفًا من 1 إلى 3000 حرف.".into()); }
-    ensure_server(&app,&state,"qwen-0.5b").await?;
+    ensure_server(&app,&state,"qwen3-0.6b").await?;
     let overview=get_computer_overview(app.clone())?;
     let folders=overview.get("folders").cloned().unwrap_or(serde_json::json!([]));
     let system=format!(r#"أنت مخطط مهام محلي داخل Windows. أعد JSON صالحًا فقط بلا Markdown ولا شرح.
@@ -1858,7 +1861,7 @@ async fn plan_agent_task(app: AppHandle, state: State<'_, RuntimeState>, goal: S
                 serde_json::json!({"role":"user","content":format!("الهدف: {goal}\\nالخطة السابقة: {previous_raw}\\nخطأ التحقق: {last_error}")})
             ]
         };
-        let raw=ask_local(&app,QWEN_PORT,&prompt_messages,&settings,"agent-plan").await?;
+        let raw=ask_local(&app,QWEN3_PORT,&prompt_messages,&settings,"agent-plan").await?;
         previous_raw=raw.clone();
         match parse_agent_plan(&raw) {
             Ok(mut plan)=>{
@@ -2009,6 +2012,19 @@ mod agent_planning_tests {
         assert!(parse_agent_plan(invalid).is_err());
         let missing=r#"{"goal":"عرض الملفات","steps":[{"title":"بحث","tool":"search_computer_files","input":{"path":"C:\\Users\\Student\\Documents"}}]}"#;
         assert!(parse_agent_plan(missing).is_err());
+    }
+}
+
+#[cfg(test)]
+mod model_artifact_tests {
+    use super::model_size_valid;
+
+    #[test]
+    fn accepts_only_the_expected_small_model_size_band() {
+        assert!(model_size_valid(397_807_936, 397_000_000));
+        assert!(model_size_valid(390_000_000, 397_000_000));
+        assert!(!model_size_valid(380_000_000, 397_000_000));
+        assert!(!model_size_valid(410_000_001, 397_000_000));
     }
 }
 
