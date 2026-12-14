@@ -2110,16 +2110,6 @@ mod memory_safety_tests {
         assert!(!is_sensitive_memory("The project uses Qwen 0.5B and Llama 1B."));
     }
 }
-        let output=command.output().map_err(|e|format!("تعذر طلب إغلاق البرنامج: {e}"))?;
-        if !output.status.success(){return Err("رفض Windows طلب إغلاق النافذة.".into());}
-        let result=String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let message=match result.as_str(){"NOT_FOUND"=>"لم أجد عملية بهذا الاسم.".to_string(),"NO_WINDOW"=>"العملية تعمل دون نافذة قابلة للإغلاق؛ لم أوقفها بالقوة.".to_string(),_=>"أرسلت طلب إغلاق عادي للنافذة. قد يحتاج البرنامج وقتًا للحفظ.".to_string()};
-        log_computer_action(&app,"إغلاق برنامج",&format!("{name}: {message}"),"success");
-        Ok(message)
-    }
-    #[cfg(not(windows))]
-    { let _=(app,name); Err("إغلاق البرامج متاح في نسخة Windows فقط.".into()) }
-}
 
 #[cfg(test)]
 mod computer_access_tests {
@@ -2144,40 +2134,6 @@ mod computer_access_tests {
             "C:\\Users\\Student\\Documents"
         ));
     }
-}
-
-fn main() {
-    tauri::Builder::default()
-        .setup(|app| {
-            let handle=app.handle().clone();
-            if let Err(error)=seed_offline_assets(&handle) { eprintln!("Offline asset staging warning: {error}"); }
-            #[cfg(not(windows))]
-            std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_secs(5));
-                let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_secs() as i64).unwrap_or(0);
-                if let Ok(conn)=db(&handle) {
-                    let due={ let mut stmt=match conn.prepare("SELECT id,title,repeat_seconds FROM scheduled_tasks WHERE enabled=1 AND due_at<=?1") { Ok(s)=>s,Err(_)=>continue };
-                        let rows=match stmt.query_map([now],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?))) { Ok(r)=>r,Err(_)=>continue }; rows.filter_map(Result::ok).collect::<Vec<_>>() };
-                    for (id,title,repeat) in due {
-                        if conn.execute("INSERT INTO task_notifications(task_id,title,fired_at) VALUES(?1,?2,?3)",params![id,title,now]).is_ok() {
-                            let notification_id=conn.last_insert_rowid();
-                            let _=handle.emit("scheduled-task-due",serde_json::json!({"id":notification_id,"task_id":id,"title":title,"fired_at":now}));
-                        }
-                        if repeat>0 { let _=conn.execute("UPDATE scheduled_tasks SET due_at=?1,last_fired=?2 WHERE id=?3",params![now+repeat,now,id]); } else { let _=conn.execute("UPDATE scheduled_tasks SET enabled=0,last_fired=?1 WHERE id=?2",params![now,id]); }
-                    }
-                }
-            });
-            Ok(())
-        })
-        .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,get_chat_settings,save_chat_settings,export_conversations,import_conversations,list_conversations,create_conversation,rename_conversation,delete_conversation,set_conversation_archived,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file,search_computer_files,copy_computer_file,move_computer_file,rename_computer_file,get_system_resources,open_computer_app,close_computer_app])
-        .build(tauri::generate_context!())
-        .expect("error while building AbanoubAI Desktop")
-        .run(|app_handle, event| {
-            if let tauri::RunEvent::Exit = event {
-                stop_child(&app_handle.state::<RuntimeState>());
-            }
-        });
 }
 
 #[cfg(test)]
