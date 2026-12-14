@@ -99,7 +99,7 @@ jobs:
           $file = Get-Item $model
           if ($file.Length -ne 532517120) { throw "Qwen3.5 candidate size mismatch: $($file.Length)" }
           $sha = (Get-FileHash -Path $model -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($sha -ne 'e18ef50218fda5a4e098093a4a4cedba10329693') { throw "Qwen3.5 candidate SHA-256 mismatch: $sha" }
+          if ($sha -ne 'bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517') { throw "Qwen3.5 candidate SHA-256 mismatch: $sha" }
           Write-Host "PASS Qwen3.5 candidate download and SHA-256 verification ($($file.Length) bytes)"
           $server = Start-Process -FilePath 'desktop-app/binaries/llama-server.exe' -ArgumentList @('--model',$model,'--host','127.0.0.1','--port','39284','--ctx-size','1024','--threads','2','--n-gpu-layers','0','--jinja','--no-webui') -PassThru -WindowStyle Hidden
           try {
