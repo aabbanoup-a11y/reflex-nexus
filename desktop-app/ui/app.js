@@ -5,6 +5,7 @@ let busy = false;
 let modelReady = false;
 let activeConversationId = null;
 let conversations = [];
+let showArchivedConversations = false;
 
 
 let activePage = "home";
@@ -93,7 +94,7 @@ function renderHistory() {
   const query = $("history-search").value.trim().toLocaleLowerCase();
   const list = $("history-list");
   list.replaceChildren();
-  const filtered = conversations.filter((item) => item.title.toLocaleLowerCase().includes(query));
+  const filtered = conversations.filter((item) => Boolean(item.archived) === showArchivedConversations && item.title.toLocaleLowerCase().includes(query));
   if (!filtered.length) {
     const empty = document.createElement("p");
     empty.className = "history-empty";
@@ -112,6 +113,20 @@ function renderHistory() {
     open.addEventListener("click", () => openConversation(conversation.id));
     const menu = document.createElement("div");
     menu.className = "history-actions";
+    const archive = document.createElement("button");
+    archive.type = "button";
+    archive.textContent = conversation.archived ? "استعادة" : "أرشفة";
+    archive.title = conversation.archived ? "استعادة المحادثة من الأرشيف" : "نقل المحادثة إلى الأرشيف";
+    archive.addEventListener("click", async () => {
+      try {
+        await invoke("set_conversation_archived", { id: conversation.id, archived: !conversation.archived });
+        await refreshHistory();
+        if (!conversation.archived && activeConversationId === conversation.id) {
+          activeConversationId = null;
+          await startNewConversation();
+        }
+      } catch (error) { $("notice").textContent = "تعذر تحديث الأرشيف: " + String(error); }
+    });
     const rename = document.createElement("button");
     rename.type = "button";
     rename.textContent = "تعديل";
@@ -139,7 +154,7 @@ function renderHistory() {
         }
       } catch (error) { $("notice").textContent = "تعذر حذف المحادثة: " + String(error); }
     });
-    menu.append(rename, remove);
+    menu.append(archive, rename, remove);
     row.append(open, menu);
     list.append(row);
   }
@@ -222,6 +237,12 @@ $("new-chat").addEventListener("click", () => startNewConversation().catch((erro
   $("notice").textContent = "تعذر إنشاء محادثة: " + String(error);
 }));
 $("history-search").addEventListener("input", renderHistory);
+$("toggle-archive").addEventListener("click", () => {
+  showArchivedConversations = !showArchivedConversations;
+  $("toggle-archive").textContent = showArchivedConversations ? "عرض المحادثات" : "عرض الأرشيف";
+  $("toggle-archive").setAttribute("aria-pressed", String(showArchivedConversations));
+  renderHistory();
+});
 
 $("composer").addEventListener("submit", async (event) => {
   event.preventDefault();
