@@ -383,9 +383,12 @@ function renderAgentTasks() {
     }
     if(["planned","paused","running"].includes(task.status)) {
       const resume=document.createElement("button"); resume.type="button"; resume.className="toolbar-button";
-      resume.textContent=task.status==="running"?"استكمال المهمة":"استئناف التنفيذ";
+      resume.textContent=task.status==="planned"?"موافقة وبدء التنفيذ":task.status==="running"?"استكمال المهمة":"استئناف التنفيذ";
       resume.disabled=agentBusy;
-      resume.addEventListener("click",()=>runAgentTask(task.id));
+      resume.addEventListener("click",()=>{
+        if (task.status==="planned" && !window.confirm("الخطة وخطواتها ظاهرة أمامك. هل أبدأ التنفيذ الآن؟ لن ينفذ التطبيق أي خطوة إذا اخترت إلغاء.")) return;
+        runAgentTask(task.id);
+      });
       card.append(resume);
     }
     root.append(card);
@@ -415,9 +418,9 @@ $("agent-plan-run").addEventListener("click",async()=>{
   try {
     const task=await invoke("plan_agent_task",{goal});
     agentTasks=[task,...agentTasks.filter(item=>item.id!==task.id)]; renderAgentTasks();
-    $("agent-status").textContent="تم اعتماد الخطة وحفظها. بدأ التنفيذ...";
+    $("agent-status").textContent="تم إنشاء الخطة وحفظها. راجع الخطوات الظاهرة، ثم اختر «موافقة وبدء التنفيذ» إذا أردت تنفيذها.";
     agentBusy=false;
-    await runAgentTask(task.id);
+    $("agent-plan-run").disabled=false;
   } catch(error) {
     $("agent-status").textContent="تعذر إنشاء الخطة أو تنفيذها: "+String(error);
     agentBusy=false; $("agent-plan-run").disabled=false;
