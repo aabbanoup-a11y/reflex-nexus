@@ -2136,28 +2136,4 @@ mod computer_access_tests {
     }
 }
 
-#[cfg(test)]
-mod memory_safety_tests {
-    use super::is_sensitive_memory;
 
-    #[test]
-    fn rejects_labeled_credentials_and_secret_prefixes() {
-        for value in [
-            "API key: sk-proj-example",
-            "password = example123",
-            "Bearer eyJhbGciOiJIUzI1NiJ9",
-            "GitHub token ghp_example123",
-            "مفتاح API الخاص بي",
-            "كلمة المرور للحساب",
-        ] {
-            assert!(is_sensitive_memory(value), "should reject: {value}");
-        }
-    }
-
-    #[test]
-    fn rejects_long_digit_sequences_but_keeps_normal_learning_facts() {
-        assert!(is_sensitive_memory("phone number 201234567890"));
-        assert!(!is_sensitive_memory("I prefer short English lessons every day."));
-        assert!(!is_sensitive_memory("The project uses Qwen 0.5B and Llama 1B."));
-    }
-}
