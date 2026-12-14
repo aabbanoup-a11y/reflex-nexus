@@ -100,6 +100,7 @@ struct ConversationInfo {
     title: String,
     updated_at: String,
     message_count: i64,
+    archived: bool,
 }
 
 #[derive(Serialize)]
@@ -208,7 +209,7 @@ fn db(app: &AppHandle) -> Result<Connection, String> {
          CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS conversations(
            id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-           updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+           updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, archived_at TEXT
          );
          CREATE TABLE IF NOT EXISTS messages(
            id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT NOT NULL,
@@ -265,6 +266,14 @@ fn db(app: &AppHandle) -> Result<Connection, String> {
          );
          CREATE VIRTUAL TABLE IF NOT EXISTS memory_search USING fts5(content, tokenize='unicode61');"
     ).map_err(|e| e.to_string())?;
+    let has_archive_column: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('conversations') WHERE name='archived_at'",
+        [], |row| row.get(0)
+    ).map_err(|e| e.to_string())?;
+    if has_archive_column == 0 {
+        conn.execute("ALTER TABLE conversations ADD COLUMN archived_at TEXT", [])
+            .map_err(|e| format!("تعذر تحديث قاعدة المحادثات للأرشفة: {e}"))?;
+    }
     Ok(conn)
 }
 
@@ -626,11 +635,11 @@ fn import_conversations(app: AppHandle, backup_json: String) -> Result<usize, St
 fn list_conversations(app: AppHandle) -> Result<Vec<ConversationInfo>, String> {
     let conn = db(&app)?;
     let mut stmt = conn.prepare(
-        "SELECT c.id,c.title,c.updated_at,(SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id) \
-         FROM conversations c ORDER BY c.updated_at DESC,c.created_at DESC"
+        "SELECT c.id,c.title,c.updated_at,(SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id), (c.archived_at IS NOT NULL) \
+         FROM conversations c ORDER BY (c.archived_at IS NOT NULL),c.updated_at DESC,c.created_at DESC"
     ).map_err(|e| e.to_string())?;
     let rows = stmt.query_map([], |r| Ok(ConversationInfo {
-        id: r.get(0)?, title: r.get(1)?, updated_at: r.get(2)?, message_count: r.get(3)?
+        id: r.get(0)?, title: r.get(1)?, updated_at: r.get(2)?, message_count: r.get(3)?, archived: r.get(4)?
     })).map_err(|e| e.to_string())?;
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
@@ -667,6 +676,19 @@ fn delete_conversation(app: AppHandle, id: String) -> Result<(), String> {
     let changed = tx.execute("DELETE FROM conversations WHERE id=?1", [&id]).map_err(|e| e.to_string())?;
     if changed == 0 { return Err("المحادثة غير موجودة".into()); }
     tx.commit().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn set_conversation_archived(app: AppHandle, id: String, archived: bool) -> Result<(), String> {
+    if !valid_conversation_id(&id) { return Err("معرّف المحادثة غير صالح.".into()); }
+    let conn = db(&app)?;
+    let changed = if archived {
+        conn.execute("UPDATE conversations SET archived_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?1", [&id])
+    } else {
+        conn.execute("UPDATE conversations SET archived_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?1", [&id])
+    }.map_err(|e| e.to_string())?;
+    if changed == 0 { return Err("المحادثة غير موجودة.".into()); }
     Ok(())
 }
 
@@ -1982,7 +2004,7 @@ fn main() {
             Ok(())
         })
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,get_chat_settings,save_chat_settings,export_conversations,import_conversations,list_conversations,create_conversation,rename_conversation,delete_conversation,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file,search_computer_files,copy_computer_file,move_computer_file,rename_computer_file,get_system_resources,open_computer_app,close_computer_app,create_agent_task,list_agent_tasks,update_agent_step,set_agent_task_summary,resume_agent_task,plan_agent_task,run_agent_task])
+        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,get_chat_settings,save_chat_settings,export_conversations,import_conversations,list_conversations,create_conversation,rename_conversation,delete_conversation,set_conversation_archived,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file,search_computer_files,copy_computer_file,move_computer_file,rename_computer_file,get_system_resources,open_computer_app,close_computer_app,create_agent_task,list_agent_tasks,update_agent_step,set_agent_task_summary,resume_agent_task,plan_agent_task,run_agent_task])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
@@ -2113,7 +2135,7 @@ fn main() {
             Ok(())
         })
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,get_chat_settings,save_chat_settings,export_conversations,import_conversations,list_conversations,create_conversation,rename_conversation,delete_conversation,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file,search_computer_files,copy_computer_file,move_computer_file,rename_computer_file,get_system_resources,open_computer_app,close_computer_app])
+        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,get_chat_settings,save_chat_settings,export_conversations,import_conversations,list_conversations,create_conversation,rename_conversation,delete_conversation,set_conversation_archived,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file,search_computer_files,copy_computer_file,move_computer_file,rename_computer_file,get_system_resources,open_computer_app,close_computer_app])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
