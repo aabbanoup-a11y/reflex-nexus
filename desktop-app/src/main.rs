@@ -70,7 +70,7 @@ struct ChatSettings {
     threads: u32,
 }
 impl Default for ChatSettings {
-    fn default() -> Self { Self { temperature: 0.35, max_tokens: 384, context_messages: 12, threads: 2 } }
+    fn default() -> Self { Self { temperature: 0.7, max_tokens: 384, context_messages: 12, threads: 2 } }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -760,7 +760,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
 
     let mut messages = vec![serde_json::json!({
         "role": "system",
-        "content": "أنت مساعد محلي مفيد. أجب بلغة المستخدم نفسها، بالعربية أو الإنجليزية، وبأسلوب واضح ومباشر. لا تدّع الاتصال بالإنترنت أو تنفيذ إجراءات خارج هذا التطبيق."
+        "content": "أنت مساعد محلي مفيد. /no_think أجب بلغة المستخدم نفسها، بالعربية أو الإنجليزية، وبأسلوب واضح ومباشر. لا تدّع الاتصال بالإنترنت أو تنفيذ إجراءات خارج هذا التطبيق."
     })];
     messages.extend(history);
     let answer = ask_local(&app, QWEN3_PORT, &messages, &settings, &conversation_id).await?;
@@ -1869,7 +1869,7 @@ async fn plan_agent_task(app: AppHandle, state: State<'_, RuntimeState>, goal: S
 - close_computer_app: process_name
 المجلدات المتاحة والمصرح بها فقط: {folders}
 قواعد صارمة: 1) استخدم المسارات الموجودة حرفيًا ضمن المجلدات المصرح بها، ولا تخترع مسارات. 2) لا تنفذ حذفًا أو تثبيتًا أو تغيير إعدادات النظام أو أوامر طرفية أو أوامر PowerShell. 3) لا تستخدم إلا الأدوات أعلاه. 4) لا تتجاوز 8 خطوات. 5) إذا كان المطلوب يحتاج معلومات غير موجودة أو مسارًا غير مصرح، أنشئ خطوة قراءة/بحث فقط أو أعد خطة خطوة واحدة توضح النقص في title واستخدم get_system_resources فقط إذا كان ذا صلة. 6) لا تكرر الخطوات. 7) لا تخترع نتائج؛ كل خطوة أداة فعلية."#);
-    let settings=ChatSettings{temperature:0.1,max_tokens:768,context_messages:2,threads:2};
+    let settings=ChatSettings{temperature:0.7,max_tokens:768,context_messages:2,threads:2};
     let messages=vec![
         serde_json::json!({"role":"system","content":system}),
         serde_json::json!({"role":"user","content":goal})
