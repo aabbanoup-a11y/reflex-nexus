@@ -195,7 +195,7 @@ async function initialize() {
     await refreshHistory();
     await refreshAgentTasks();
     const interrupted = agentTasks.filter(task => task.status === "running");
-    if (interrupted.length) runAgentTask(interrupted[0].id);
+    if (interrupted.length) $("agent-status").textContent = "توجد " + interrupted.length + " مهمة محفوظة من جلسة سابقة. راجع خططها واضغط «استكمال المهمة» لبدء الاستئناف؛ لن يبدأ التنفيذ تلقائيًا عند فتح التطبيق.";
     if (!conversations.length) {
       await startNewConversation();
     } else {
