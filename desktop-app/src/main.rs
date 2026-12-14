@@ -1589,7 +1589,7 @@ fn rename_computer_file(app: AppHandle, path: String, new_name: String) -> Resul
     let from = validate_computer_path(&app, &path)?;
     if !from.is_file() && !from.is_dir() { return Err("نوع العنصر غير مدعوم لإعادة التسمية.".into()); }
     let name = new_name.trim();
-    if name.is_empty() || name.len() > 180 || name.chars().any(|c| matches!(c, '\\\\' | '/' | ':')) || name.chars().any(|c| c.is_control()) {
+    if name.is_empty() || name.len() > 180 || name.chars().any(|c| matches!(c, '\\' | '/' | ':')) || name.chars().any(|c| c.is_control()) {
         return Err("اسم الملف الجديد غير صالح.".into());
     }
     let parent = from.parent().ok_or_else(|| "تعذر تحديد مجلد الملف.".to_string())?;
@@ -2037,12 +2037,6 @@ mod memory_safety_tests {
         assert!(!is_sensitive_memory("The project uses Qwen 0.5B and Llama 1B."));
     }
 }
-,''; $p=Get-Process -Name $n -ErrorAction SilentlyContinue; if(!$p){'NOT_FOUND'}else{$closed=0; foreach($x in $p){if($x.MainWindowHandle -ne 0 -and $x.CloseMainWindow()){$closed++}}; if($closed -gt 0){'CLOSE_SENT'}else{'NO_WINDOW'}}";
-        let mut command=Command::new("powershell.exe");
-        command.args(["-NoProfile","-NonInteractive","-Command",script]);
-        command.env("ABANOUBAI_PROCESS_NAME",name);
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
         let output=command.output().map_err(|e|format!("تعذر طلب إغلاق البرنامج: {e}"))?;
         if !output.status.success(){return Err("رفض Windows طلب إغلاق النافذة.".into());}
         let result=String::from_utf8_lossy(&output.stdout).trim().to_string();
