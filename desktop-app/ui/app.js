@@ -175,7 +175,7 @@ async function startNewConversation() {
 async function initialize() {
   try {
     const models = await invoke("list_models");
-    const qwen = models.find((model) => model.id === "qwen-0.5b");
+    const qwen = models.find((model) => model.id === "qwen3-0.6b");
     setReady(Boolean(qwen?.downloaded));
     await refreshHistory();
     await refreshAgentTasks();
@@ -195,7 +195,7 @@ async function initialize() {
   setPage("home",false);
 
 listen("model-download-progress", (event) => {
-  if (event.payload.id !== "qwen-0.5b") return;
+  if (event.payload.id !== "qwen3-0.6b") return;
   const percent = Math.max(0, Math.min(100, event.payload.percent || 0));
   $("progress").style.width = percent + "%";
   $("download-status").textContent = "جارٍ تنزيل النموذج: " + percent + "%";
@@ -207,7 +207,7 @@ $("download").addEventListener("click", async () => {
   button.textContent = "جارٍ التنزيل...";
   $("download-status").textContent = "قد يستغرق التنزيل بعض الوقت حسب سرعة الإنترنت.";
   try {
-    await invoke("download_model", { id: "qwen-0.5b" });
+    await invoke("download_model", { id: "qwen3-0.6b" });
     $("progress").style.width = "100%";
     setReady(true);
     $("prompt").focus();
