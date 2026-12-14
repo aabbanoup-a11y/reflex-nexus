@@ -200,6 +200,19 @@ fn seed_offline_assets(app: &AppHandle) -> Result<(), String> {
     }
     Ok(())
 }
+
+fn ensure_conversation_archive_column(conn: &Connection) -> Result<(), String> {
+    let has_column: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('conversations') WHERE name='archived_at'",
+        [], |row| row.get(0)
+    ).map_err(|e| e.to_string())?;
+    if has_column == 0 {
+        conn.execute("ALTER TABLE conversations ADD COLUMN archived_at TEXT", [])
+            .map_err(|e| format!("تعذر تحديث قاعدة المحادثات للأرشفة: {e}"))?;
+    }
+    Ok(())
+}
+
 fn db(app: &AppHandle) -> Result<Connection, String> {
     let (base, _) = app_dirs(app)?;
     let conn = Connection::open(base.join("abanoubai-local.sqlite3")).map_err(|e| e.to_string())?;
@@ -266,14 +279,7 @@ fn db(app: &AppHandle) -> Result<Connection, String> {
          );
          CREATE VIRTUAL TABLE IF NOT EXISTS memory_search USING fts5(content, tokenize='unicode61');"
     ).map_err(|e| e.to_string())?;
-    let has_archive_column: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM pragma_table_info('conversations') WHERE name='archived_at'",
-        [], |row| row.get(0)
-    ).map_err(|e| e.to_string())?;
-    if has_archive_column == 0 {
-        conn.execute("ALTER TABLE conversations ADD COLUMN archived_at TEXT", [])
-            .map_err(|e| format!("تعذر تحديث قاعدة المحادثات للأرشفة: {e}"))?;
-    }
+    ensure_conversation_archive_column(&conn)?;
     Ok(conn)
 }
 
@@ -2034,6 +2040,35 @@ mod agent_planning_tests {
         assert!(parse_agent_plan(invalid).is_err());
         let missing=r#"{"goal":"عرض الملفات","steps":[{"title":"بحث","tool":"search_computer_files","input":{"path":"C:\\Users\\Student\\Documents"}}]}"#;
         assert!(parse_agent_plan(missing).is_err());
+    }
+}
+
+
+#[cfg(test)]
+mod conversation_archive_migration_tests {
+    use super::ensure_conversation_archive_column;
+    use rusqlite::Connection;
+
+    #[test]
+    fn archive_migration_is_idempotent_and_preserves_existing_chats() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE conversations(id TEXT PRIMARY KEY,title TEXT NOT NULL);
+             INSERT INTO conversations(id,title) VALUES('chat-existing','محادثة قديمة');"
+        ).unwrap();
+
+        ensure_conversation_archive_column(&conn).unwrap();
+        ensure_conversation_archive_column(&conn).unwrap();
+
+        let title: String = conn.query_row(
+            "SELECT title FROM conversations WHERE id='chat-existing'", [], |row| row.get(0)
+        ).unwrap();
+        let column_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('conversations') WHERE name='archived_at'",
+            [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(title, "محادثة قديمة");
+        assert_eq!(column_count, 1);
     }
 }
 
