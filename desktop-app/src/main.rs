@@ -181,7 +181,7 @@ fn seed_offline_assets(app: &AppHandle) -> Result<(), String> {
         let valid_existing = destination.metadata().map(|m| model_size_valid(m.len(), model.bytes)).unwrap_or(false);
         if !valid_existing {
             let source = bundled_models.join(model.filename);
-            if source.metadata().map(|m| m.len() == model.bytes).unwrap_or(false) {
+            if source.metadata().map(|m| model_size_valid(m.len(), model.bytes)).unwrap_or(false) {
                 let temp = destination.with_extension("gguf.seed");
                 if destination.exists() { fs::remove_file(&destination).map_err(|e| format!("تعذر استبدال ملف النموذج المحلي: {e}"))?; }
                 fs::copy(&source, &temp).map_err(|e| format!("تعذر تجهيز النموذج المحلي {}: {e}", model.name))?;
@@ -357,7 +357,7 @@ async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
     let model = spec(&id)?;
     let (_, dir) = app_dirs(&app)?;
     let final_path = model_path(&dir, model);
-    if final_path.metadata().map(|m| m.len() == model.bytes).unwrap_or(false) { return Ok(()); }
+    if final_path.metadata().map(|m| model_size_valid(m.len(), model.bytes)).unwrap_or(false) { return Ok(()); }
     let temp = dir.join(format!("{}.download", model.filename));
     let url = format!("https://huggingface.co/{}/resolve/{}/{}?download=true", model.repo, model.revision, model.filename);
     let client = Client::builder().timeout(Duration::from_secs(60 * 60)).build().map_err(|e| e.to_string())?;
@@ -419,7 +419,7 @@ async fn ensure_server(app: &AppHandle, state: &RuntimeState, id: &str) -> Resul
     let port = port_for(id)?;
     let (_, dir) = app_dirs(app)?;
     let path = model_path(&dir, model);
-    if !path.metadata().map(|m| m.len() == model.bytes).unwrap_or(false) {
+    if !path.metadata().map(|m| model_size_valid(m.len(), model.bytes)).unwrap_or(false) {
         return Err(format!("نزّل نموذج {} أولًا من مدير النماذج", model.name));
     }
     let running = {
