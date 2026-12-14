@@ -420,6 +420,7 @@ $("agent-plan-run").addEventListener("click",async()=>{
     agentTasks=[task,...agentTasks.filter(item=>item.id!==task.id)]; renderAgentTasks();
     $("agent-status").textContent="تم إنشاء الخطة وحفظها. راجع الخطوات الظاهرة، ثم اختر «موافقة وبدء التنفيذ» إذا أردت تنفيذها.";
     agentBusy=false;
+    renderAgentTasks();
     $("agent-plan-run").disabled=false;
   } catch(error) {
     $("agent-status").textContent="تعذر إنشاء الخطة أو تنفيذها: "+String(error);
