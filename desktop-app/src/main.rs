@@ -1739,7 +1739,7 @@ struct AgentTaskInput { goal: String, steps: Vec<AgentStepInput> }
 fn valid_agent_tool(tool: &str) -> bool {
     matches!(tool, "search_computer_files" | "list_computer_files" | "read_computer_text_file" |
         "copy_computer_file" | "move_computer_file" | "rename_computer_file" |
-        "get_system_resources" | "open_computer_app")
+        "get_system_resources" | "open_computer_app" | "close_computer_app")
 }
 
 #[tauri::command]
