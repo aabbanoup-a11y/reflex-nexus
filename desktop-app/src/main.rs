@@ -1660,14 +1660,12 @@ fn open_computer_app(app: AppHandle, target: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn close_computer_app(app: AppHandle, process_name: String) -> Result<String, String> {
-    let name=process_name.trim();
-    if name.is_empty() || name.len()>100 || !name.chars().all(|c|c.is_ascii_alphanumeric()||c=='_'||c=='-'||c=='.') {
-        return Err("اكتب اسم العملية فقط، دون مسار أو أوامر.".into());
-    }
-    #[cfg(windows)]
-    {
-        let script="$ErrorActionPreference='Stop'; $n=$env:ABANOUBAI_PROCESS_NAME -replace '\\.exe {
+fn close_computer_app(_app: AppHandle, _process_name: String) -> Result<String, String> {
+    Err("إغلاق التطبيقات غير متاح حاليًا؛ تجنبنا الإغلاق القسري لحماية عملك غير المحفوظ.".into())
+}
+
+#[cfg(test)]
+mod computer_path_tests {
     use super::path_is_within;
 
     #[test]
@@ -1691,7 +1689,6 @@ fn close_computer_app(app: AppHandle, process_name: String) -> Result<String, St
     }
 }
 
-
 #[derive(Serialize, Deserialize, Clone)]
 struct AgentTaskStep {
     step_index: i64, title: String, tool: String, input_json: String,
@@ -1711,7 +1708,7 @@ struct AgentTaskInput { goal: String, steps: Vec<AgentStepInput> }
 fn valid_agent_tool(tool: &str) -> bool {
     matches!(tool, "search_computer_files" | "list_computer_files" | "read_computer_text_file" |
         "copy_computer_file" | "move_computer_file" | "rename_computer_file" |
-        "get_system_resources" | "open_computer_app" | "close_computer_app")
+        "get_system_resources" | "open_computer_app")
 }
 
 #[tauri::command]
