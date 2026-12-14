@@ -1945,6 +1945,7 @@ async fn run_agent_task(app: AppHandle, task_id: String) -> Result<AgentTask,Str
     let conn=db(&app)?;
     conn.execute("UPDATE agent_tasks SET status='running',updated_at=CURRENT_TIMESTAMP WHERE id=?1",[&task_id]).map_err(|e|e.to_string())?;
     let _=app.emit("agent-task-progress",serde_json::json!({"task_id":task_id,"status":"running"}));
+    let total_steps=initial.steps.len();
     let pending=initial.steps.into_iter().filter(|s|!matches!(s.status.as_str(),"succeeded"|"skipped")).collect::<Vec<_>>();
     for step in pending {
         let mut succeeded=false;
@@ -1970,7 +1971,7 @@ async fn run_agent_task(app: AppHandle, task_id: String) -> Result<AgentTask,Str
             }
         }
         if !succeeded {
-            let report=format!("توقفت المهمة عند الخطوة {} من {}.\nالخطوة: {}\nالأداة: {}\nالسبب بعد 3 محاولات: {}\nيمكن استئناف المهمة لاحقًا بعد معالجة السبب.",step.step_index+1,initial.steps.len(),step.title,step.tool,last_error);
+            let report=format!("توقفت المهمة عند الخطوة {} من {}.\nالخطوة: {}\nالأداة: {}\nالسبب بعد 3 محاولات: {}\nيمكن استئناف المهمة لاحقًا بعد معالجة السبب.",step.step_index+1,total_steps,step.title,step.tool,last_error);
             set_agent_task_summary(app.clone(),task_id.clone(),report)?;
             let tasks=list_agent_tasks(app.clone())?;
             return tasks.into_iter().find(|t|t.id==task_id).ok_or_else(||"تعذر تحميل حالة المهمة بعد التوقف.".into());
