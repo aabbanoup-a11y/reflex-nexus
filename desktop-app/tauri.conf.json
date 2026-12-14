@@ -27,8 +27,7 @@
   "bundle": {
     "active": true,
     "targets": [
-      "nsis",
-      "msi"
+      "nsis"
     ],
     "resources": [
       "binaries/llama-server.exe",
