@@ -1691,8 +1691,48 @@ fn open_computer_app(app: AppHandle, target: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn close_computer_app(_app: AppHandle, _process_name: String) -> Result<String, String> {
-    Err("إغلاق التطبيقات غير متاح حاليًا؛ تجنبنا الإغلاق القسري لحماية عملك غير المحفوظ.".into())
+fn close_computer_app(app: AppHandle, process_name: String) -> Result<String, String> {
+    let value=process_name.trim().trim_end_matches(".exe").trim();
+    if value.is_empty() || value.len()>80 || !value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c,'_'|'-'|'.')) {
+        return Err("اسم العملية غير صالح. استخدم اسم البرنامج فقط دون مسار أو أوامر.".into());
+    }
+    let normalized=value.to_ascii_lowercase();
+    if matches!(normalized.as_str(),"system"|"smss"|"csrss"|"wininit"|"winlogon"|"services"|"lsass"|"svchost"|"explorer") {
+        return Err("تم رفض إغلاق عملية Windows حساسة لحماية النظام.".into());
+    }
+    #[cfg(windows)]
+    {
+        let script=r#"
+$ErrorActionPreference='Stop'
+$name=$env:ABANOUBAI_PROCESS_NAME
+$items=@(Get-Process -Name $name -ErrorAction SilentlyContinue)
+if($items.Count -eq 0){ 'ALREADY_CLOSED'; exit 0 }
+$requested=0
+foreach($p in $items){ try { if($p.CloseMainWindow()){ $requested++ } } catch {} }
+if($requested -gt 0){ "CLOSE_REQUESTED:$requested" } else { 'NO_MAIN_WINDOW' }
+"#;
+        let mut command=Command::new("powershell.exe");
+        command.args(["-NoProfile","-NonInteractive","-Command",script]);
+        command.env("ABANOUBAI_PROCESS_NAME",value);
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+        let output=command.output().map_err(|e|format!("تعذر إرسال طلب إغلاق آمن: {e}"))?;
+        if !output.status.success(){return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());}
+        let result=String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let message=if result=="ALREADY_CLOSED" {
+            format!("التطبيق {value} غير مفتوح بالفعل.")
+        } else if result=="NO_MAIN_WINDOW" {
+            format!("لم يُرسل Windows طلب إغلاق إلى {value} لأنه لا يملك نافذة رئيسية قابلة للإغلاق.")
+        } else if let Some(count)=result.strip_prefix("CLOSE_REQUESTED:") {
+            format!("أُرسل طلب إغلاق عادي إلى {count} عملية من {value}. قد يظهر للتطبيق طلب حفظ قبل الإغلاق؛ لم يُستخدم الإنهاء القسري.")
+        } else {
+            return Err("لم يتمكن التطبيق من التحقق من نتيجة طلب الإغلاق.".into());
+        };
+        log_computer_action(&app,"طلب إغلاق آمن لتطبيق",&message,"success");
+        Ok(message)
+    }
+    #[cfg(not(windows))]
+    { let _=(app,value); Err("إغلاق التطبيقات متاح في نسخة Windows فقط.".into()) }
 }
 
 #[cfg(test)]
