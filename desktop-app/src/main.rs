@@ -717,7 +717,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
             params![message.chars().take(60).collect::<String>(), conversation_id],
         ).map_err(|e| e.to_string())?;
         conn.execute(
-            "INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'user',?2,'qwen-0.5b')",
+            "INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'user',?2,'qwen3-0.6b')",
             params![conversation_id, message],
         ).map_err(|e| e.to_string())?;
 
