@@ -16,11 +16,10 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::{io::AsyncWriteExt, time::sleep};
 
-const QWEN_PORT: u16 = 39281;
 const LLAMA_PORT: u16 = 39282;
 const QWEN3_PORT: u16 = 39283;
 fn port_for(id: &str) -> Result<u16, String> {
-    match id { "qwen-0.5b" => Ok(QWEN_PORT), _ => Err("النموذج غير معروف".into()) }
+    match id { "qwen3-0.6b" => Ok(QWEN3_PORT), _ => Err("النموذج غير معروف".into()) }
 }
 
 #[derive(Clone, Serialize)]
@@ -47,14 +46,14 @@ struct ModelSpec {
 
 const MODELS: [ModelSpec; 1] = [
     ModelSpec {
-        id: "qwen-0.5b",
-        name: "Qwen2.5 0.5B Instruct",
-        filename: "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
-        bytes: 397_807_936,
-        repo: "second-state/Qwen2.5-0.5B-Instruct-GGUF",
-        revision: "fe598d5622c0990fbe85cfab3d02550fb3e6682d",
+        id: "qwen3-0.6b",
+        name: "Unsloth Qwen3 0.6B Instruct",
+        filename: "Qwen3-0.6B-Q4_K_M.gguf",
+        bytes: 397_000_000,
+        repo: "unsloth/Qwen3-0.6B-GGUF",
+        revision: "060ae942940c11394cfb1a7313ddcb92c2c4db11",
         license: "Apache-2.0",
-        sha256: None,
+        sha256: Some("dd4750858c52f1c040e9ff4f54ba9365e11e8e81021abffd9b9c02646cf334d7"),
     },
 ];
 
@@ -71,7 +70,7 @@ struct ChatSettings {
     threads: u32,
 }
 impl Default for ChatSettings {
-    fn default() -> Self { Self { temperature: 0.35, max_tokens: 384, context_messages: 12, threads: 2 } }
+    fn default() -> Self { Self { temperature: 0.7, max_tokens: 384, context_messages: 12, threads: 2 } }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -101,6 +100,7 @@ struct ConversationInfo {
     title: String,
     updated_at: String,
     message_count: i64,
+    archived: bool,
 }
 
 #[derive(Serialize)]
@@ -178,10 +178,10 @@ fn seed_offline_assets(app: &AppHandle) -> Result<(), String> {
     let bundled_models = resource.join("binaries").join("models");
     for model in MODELS.iter() {
         let destination = model_path(&models_dir, model);
-        let valid_existing = destination.metadata().map(|m| m.len() == model.bytes).unwrap_or(false);
+        let valid_existing = destination.metadata().map(|m| model_size_valid(m.len(), model.bytes)).unwrap_or(false);
         if !valid_existing {
             let source = bundled_models.join(model.filename);
-            if source.metadata().map(|m| m.len() == model.bytes).unwrap_or(false) {
+            if source.metadata().map(|m| model_size_valid(m.len(), model.bytes)).unwrap_or(false) {
                 let temp = destination.with_extension("gguf.seed");
                 if destination.exists() { fs::remove_file(&destination).map_err(|e| format!("تعذر استبدال ملف النموذج المحلي: {e}"))?; }
                 fs::copy(&source, &temp).map_err(|e| format!("تعذر تجهيز النموذج المحلي {}: {e}", model.name))?;
@@ -200,6 +200,19 @@ fn seed_offline_assets(app: &AppHandle) -> Result<(), String> {
     }
     Ok(())
 }
+
+fn ensure_conversation_archive_column(conn: &Connection) -> Result<(), String> {
+    let has_column: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('conversations') WHERE name='archived_at'",
+        [], |row| row.get(0)
+    ).map_err(|e| e.to_string())?;
+    if has_column == 0 {
+        conn.execute("ALTER TABLE conversations ADD COLUMN archived_at TEXT", [])
+            .map_err(|e| format!("تعذر تحديث قاعدة المحادثات للأرشفة: {e}"))?;
+    }
+    Ok(())
+}
+
 fn db(app: &AppHandle) -> Result<Connection, String> {
     let (base, _) = app_dirs(app)?;
     let conn = Connection::open(base.join("abanoubai-local.sqlite3")).map_err(|e| e.to_string())?;
@@ -209,7 +222,7 @@ fn db(app: &AppHandle) -> Result<Connection, String> {
          CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS conversations(
            id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-           updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+           updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, archived_at TEXT
          );
          CREATE TABLE IF NOT EXISTS messages(
            id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT NOT NULL,
@@ -234,6 +247,21 @@ fn db(app: &AppHandle) -> Result<Connection, String> {
            detail TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'info',
            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
          );
+         CREATE TABLE IF NOT EXISTS agent_tasks(
+           id TEXT PRIMARY KEY, goal TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'planned',
+           current_step INTEGER NOT NULL DEFAULT 0, summary TEXT NOT NULL DEFAULT '',
+           created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+           updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+         );
+         CREATE TABLE IF NOT EXISTS agent_task_steps(
+           id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, step_index INTEGER NOT NULL,
+           title TEXT NOT NULL, tool TEXT NOT NULL, input_json TEXT NOT NULL DEFAULT '{}',
+           status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
+           result TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
+           started_at TEXT, finished_at TEXT,
+           UNIQUE(task_id,step_index),
+           FOREIGN KEY(task_id) REFERENCES agent_tasks(id) ON DELETE CASCADE
+         );
          CREATE TABLE IF NOT EXISTS feedback(
            id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT NOT NULL, message_id TEXT NOT NULL,
            rating INTEGER NOT NULL, note TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -251,6 +279,7 @@ fn db(app: &AppHandle) -> Result<Connection, String> {
          );
          CREATE VIRTUAL TABLE IF NOT EXISTS memory_search USING fts5(content, tokenize='unicode61');"
     ).map_err(|e| e.to_string())?;
+    ensure_conversation_archive_column(&conn)?;
     Ok(conn)
 }
 
@@ -308,13 +337,17 @@ fn spec(id: &str) -> Result<&'static ModelSpec, String> {
 
 fn model_path(models: &Path, model: &ModelSpec) -> PathBuf { models.join(model.filename) }
 
+fn model_size_valid(actual: u64, expected: u64) -> bool {
+    actual >= expected.saturating_sub(10_000_000) && actual <= expected.saturating_add(10_000_000)
+}
+
 #[tauri::command]
 fn list_models(app: AppHandle, state: State<'_, RuntimeState>) -> Result<Vec<ModelInfo>, String> {
     let (_, dir) = app_dirs(&app)?;
     let active = state.children.lock().map_err(|e| e.to_string())?.keys().cloned().collect::<Vec<_>>();
     Ok(MODELS.iter().map(|m| ModelInfo {
         id: m.id, name: m.name, filename: m.filename, bytes: m.bytes, license: m.license,
-        downloaded: model_path(&dir, m).metadata().map(|x| x.len() == m.bytes).unwrap_or(false),
+        downloaded: model_path(&dir, m).metadata().map(|x| model_size_valid(x.len(), m.bytes)).unwrap_or(false),
         active: active.iter().any(|id| id == m.id),
     }).collect())
 }
@@ -324,7 +357,7 @@ async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
     let model = spec(&id)?;
     let (_, dir) = app_dirs(&app)?;
     let final_path = model_path(&dir, model);
-    if final_path.metadata().map(|m| m.len() == model.bytes).unwrap_or(false) { return Ok(()); }
+    if final_path.metadata().map(|m| model_size_valid(m.len(), model.bytes)).unwrap_or(false) { return Ok(()); }
     let temp = dir.join(format!("{}.download", model.filename));
     let url = format!("https://huggingface.co/{}/resolve/{}/{}?download=true", model.repo, model.revision, model.filename);
     let client = Client::builder().timeout(Duration::from_secs(60 * 60)).build().map_err(|e| e.to_string())?;
@@ -334,7 +367,7 @@ async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
     let mut received: u64 = 0;
     while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
         received += chunk.len() as u64;
-        if received > model.bytes { let _ = tokio::fs::remove_file(&temp).await; return Err("حجم الملف أكبر من المتوقع؛ أوقفنا التنزيل".into()); }
+        if received > model.bytes.saturating_add(10_000_000) { let _ = tokio::fs::remove_file(&temp).await; return Err("حجم الملف أكبر من المتوقع؛ أوقفنا التنزيل".into()); }
         file.write_all(&chunk).await.map_err(|e| e.to_string())?;
         let pct = ((received as f64 / model.bytes as f64) * 100.0).floor() as u8;
         let _ = app.emit("model-download-progress", serde_json::json!({"id":id,"percent":pct,"received":received,"total":model.bytes}));
@@ -342,7 +375,7 @@ async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
     file.flush().await.map_err(|e| e.to_string())?;
     file.sync_all().await.map_err(|e| e.to_string())?;
     drop(file);
-    if received != model.bytes {
+    if !model_size_valid(received, model.bytes) {
         let _ = tokio::fs::remove_file(&temp).await;
         return Err(format!("الملف غير مكتمل: {received} من {} بايت", model.bytes));
     }
@@ -386,7 +419,7 @@ async fn ensure_server(app: &AppHandle, state: &RuntimeState, id: &str) -> Resul
     let port = port_for(id)?;
     let (_, dir) = app_dirs(app)?;
     let path = model_path(&dir, model);
-    if !path.metadata().map(|m| m.len() == model.bytes).unwrap_or(false) {
+    if !path.metadata().map(|m| model_size_valid(m.len(), model.bytes)).unwrap_or(false) {
         return Err(format!("نزّل نموذج {} أولًا من مدير النماذج", model.name));
     }
     let running = {
@@ -608,11 +641,11 @@ fn import_conversations(app: AppHandle, backup_json: String) -> Result<usize, St
 fn list_conversations(app: AppHandle) -> Result<Vec<ConversationInfo>, String> {
     let conn = db(&app)?;
     let mut stmt = conn.prepare(
-        "SELECT c.id,c.title,c.updated_at,(SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id) \
-         FROM conversations c ORDER BY c.updated_at DESC,c.created_at DESC"
+        "SELECT c.id,c.title,c.updated_at,(SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id), (c.archived_at IS NOT NULL) \
+         FROM conversations c ORDER BY (c.archived_at IS NOT NULL),c.updated_at DESC,c.created_at DESC"
     ).map_err(|e| e.to_string())?;
     let rows = stmt.query_map([], |r| Ok(ConversationInfo {
-        id: r.get(0)?, title: r.get(1)?, updated_at: r.get(2)?, message_count: r.get(3)?
+        id: r.get(0)?, title: r.get(1)?, updated_at: r.get(2)?, message_count: r.get(3)?, archived: r.get(4)?
     })).map_err(|e| e.to_string())?;
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
@@ -653,6 +686,19 @@ fn delete_conversation(app: AppHandle, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_conversation_archived(app: AppHandle, id: String, archived: bool) -> Result<(), String> {
+    if !valid_conversation_id(&id) { return Err("معرّف المحادثة غير صالح.".into()); }
+    let conn = db(&app)?;
+    let changed = if archived {
+        conn.execute("UPDATE conversations SET archived_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?1", [&id])
+    } else {
+        conn.execute("UPDATE conversations SET archived_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?1", [&id])
+    }.map_err(|e| e.to_string())?;
+    if changed == 0 { return Err("المحادثة غير موجودة.".into()); }
+    Ok(())
+}
+
+#[tauri::command]
 fn load_conversation_messages(app: AppHandle, id: String) -> Result<Vec<LocalMessage>, String> {
     if !valid_conversation_id(&id) { return Err("معرّف المحادثة غير صالح".into()); }
     let conn = db(&app)?;
@@ -683,7 +729,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
     let message = message.trim().to_string();
     if message.is_empty() { return Err("اكتب رسالة أولًا".into()); }
 
-    ensure_server(&app, &state, "qwen-0.5b").await?;
+    ensure_server(&app, &state, "qwen3-0.6b").await?;
 
     let conversation_id = conversation_id.unwrap_or_else(|| "local-default".to_string());
     if !valid_conversation_id(&conversation_id) { return Err("معرّف المحادثة غير صالح".into()); }
@@ -699,7 +745,7 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
             params![message.chars().take(60).collect::<String>(), conversation_id],
         ).map_err(|e| e.to_string())?;
         conn.execute(
-            "INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'user',?2,'qwen-0.5b')",
+            "INSERT INTO messages(conversation_id,role,content,model_id) VALUES(?1,'user',?2,'qwen3-0.6b')",
             params![conversation_id, message],
         ).map_err(|e| e.to_string())?;
 
@@ -720,11 +766,11 @@ async fn chat_local(app: AppHandle, state: State<'_, RuntimeState>, message: Str
 
     let mut messages = vec![serde_json::json!({
         "role": "system",
-        "content": "أنت مساعد محلي مفيد. أجب بلغة المستخدم نفسها، بالعربية أو الإنجليزية، وبأسلوب واضح ومباشر. لا تدّع الاتصال بالإنترنت أو تنفيذ إجراءات خارج هذا التطبيق."
+        "content": "أنت مساعد محلي مفيد. /no_think أجب بلغة المستخدم نفسها، بالعربية أو الإنجليزية، وبأسلوب واضح ومباشر. لا تدّع الاتصال بالإنترنت أو تنفيذ إجراءات خارج هذا التطبيق."
     })];
     messages.extend(history);
-    let answer = ask_local(&app, QWEN_PORT, &messages, &settings, &conversation_id).await?;
-    save_local_assistant_message(&app, &conversation_id, &answer, "qwen-0.5b")?;
+    let answer = ask_local(&app, QWEN3_PORT, &messages, &settings, &conversation_id).await?;
+    save_local_assistant_message(&app, &conversation_id, &answer, "qwen3-0.6b")?;
     Ok(ChatReply { text: answer, model: "Qwen المحلي".into() })
 }
 
@@ -1096,7 +1142,7 @@ fn get_local_status(app: AppHandle, state: State<'_, RuntimeState>) -> Result<se
     let memories:i64=conn.query_row("SELECT COUNT(*) FROM memories",[],|r|r.get(0)).map_err(|e|e.to_string())?;
     let feedback:i64=conn.query_row("SELECT COUNT(*) FROM feedback",[],|r|r.get(0)).map_err(|e|e.to_string())?;
     let active=state.children.lock().map_err(|e|e.to_string())?.keys().cloned().collect::<Vec<_>>();
-    let installed=MODELS.iter().filter(|m|model_path(&dir,m).metadata().map(|x|x.len()==m.bytes).unwrap_or(false)).count();
+    let installed=MODELS.iter().filter(|m|model_path(&dir,m).metadata().map(|x|model_size_valid(x.len(), m.bytes)).unwrap_or(false)).count();
     let whisper_model_installed=dir.join("ggml-tiny.bin").metadata().map(|m|m.len()>50_000_000).unwrap_or(false);
     Ok(serde_json::json!({"offline_database":"ready","installed_models":installed,"available_models":MODELS.len(),"active_models":active,"whisper_model_installed":whisper_model_installed,"memories":memories,"feedback_records":feedback,"auto_memory":true,"auto_training":false,"improvement":"local memory extraction + feedback + retrieval; model weights remain unchanged"}))
 }
@@ -1449,8 +1495,248 @@ fn read_computer_text_file(app: AppHandle, path: String) -> Result<String, Strin
     Ok(content)
 }
 
+
+
+#[derive(Serialize)]
+struct ComputerSearchResult {
+    name: String,
+    path: String,
+    is_dir: bool,
+    size: u64,
+}
+
+fn log_computer_action(app: &AppHandle, title: &str, detail: &str, status: &str) {
+    if let Ok(conn) = db(app) {
+        let _ = conn.execute(
+            "INSERT INTO activity_events(kind,title,detail,status) VALUES('computer',?1,?2,?3)",
+            params![title, detail, status],
+        );
+    }
+}
+
+fn validate_new_computer_path(app: &AppHandle, raw: &str) -> Result<PathBuf, String> {
+    let candidate = PathBuf::from(raw);
+    let parent = candidate.parent().ok_or_else(|| "المسار الهدف غير صالح.".to_string())?;
+    let canonical_parent = parent.canonicalize()
+        .map_err(|_| "المجلد الهدف غير موجود أو لا يمكن الوصول إليه.".to_string())?;
+    let parent_text = canonical_parent.to_string_lossy().to_string();
+    let roots = approved_computer_roots(app)?;
+    if !roots.iter().any(|root| path_is_within(&parent_text, &root.to_string_lossy())) {
+        return Err("المجلد الهدف خارج المجلدات التي سمحت للتطبيق بالوصول إليها.".into());
+    }
+    let name = candidate.file_name().ok_or_else(|| "اسم الملف الهدف غير صالح.".to_string())?;
+    Ok(canonical_parent.join(name))
+}
+
+#[tauri::command]
+fn search_computer_files(app: AppHandle, path: String, query: String) -> Result<Vec<ComputerSearchResult>, String> {
+    let root = validate_computer_path(&app, &path)?;
+    if !root.is_dir() { return Err("مسار البحث ليس مجلدًا.".into()); }
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() { return Err("اكتب اسمًا أو جزءًا من اسم الملف للبحث.".into()); }
+    if needle.len() > 200 { return Err("عبارة البحث طويلة جدًا.".into()); }
+    let mut stack = vec![(root.clone(), 0usize)];
+    let mut found = Vec::new();
+    let mut visited = 0usize;
+    while let Some((folder, depth)) = stack.pop() {
+        if depth > 5 || found.len() >= 500 || visited >= 10000 { break; }
+        let entries = match fs::read_dir(&folder) { Ok(v) => v, Err(_) => continue };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited >= 10000 { break; }
+            let kind = match entry.file_type() { Ok(v) => v, Err(_) => continue };
+            if kind.is_symlink() { continue; }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.to_lowercase().contains(&needle) {
+                let metadata = match entry.metadata() { Ok(v) => v, Err(_) => continue };
+                found.push(ComputerSearchResult {
+                    name: name.clone(),
+                    path: entry.path().to_string_lossy().to_string(),
+                    is_dir: kind.is_dir(),
+                    size: if kind.is_file() { metadata.len() } else { 0 },
+                });
+                if found.len() >= 500 { break; }
+            }
+            if kind.is_dir() && depth < 5 && !name.starts_with('.') {
+                stack.push((entry.path(), depth + 1));
+            }
+        }
+    }
+    log_computer_action(&app, "بحث في ملفات الكمبيوتر", &format!("{} — {} نتيجة", path, found.len()), "success");
+    Ok(found)
+}
+
+fn copy_directory_tree(source: &Path, destination: &Path, depth: usize, count: &mut usize) -> Result<(), String> {
+    if depth > 64 { return Err("عمق المجلدات أكبر من الحد الآمن للنسخ.".into()); }
+    fs::create_dir(destination).map_err(|e| format!("تعذر إنشاء المجلد الهدف: {e}"))?;
+    for entry in fs::read_dir(source).map_err(|e| format!("تعذر قراءة المجلد المصدر: {e}"))? {
+        let entry=entry.map_err(|e|e.to_string())?;
+        let kind=entry.file_type().map_err(|e|e.to_string())?;
+        if kind.is_symlink() { continue; }
+        *count+=1;
+        if *count>100_000 { return Err("تجاوزت عملية النسخ 100 ألف عنصر؛ أوقفناها لحماية الجهاز.".into()); }
+        let target=destination.join(entry.file_name());
+        if kind.is_dir() {
+            copy_directory_tree(&entry.path(),&target,depth+1,count)?;
+        } else if kind.is_file() {
+            fs::copy(entry.path(),target).map_err(|e|format!("فشل نسخ عنصر: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn copy_computer_file(app: AppHandle, source: String, destination: String) -> Result<(), String> {
+    let from = validate_computer_path(&app, &source)?;
+    let to = validate_new_computer_path(&app, &destination)?;
+    if to.exists() { return Err("يوجد عنصر بالاسم نفسه في المكان الهدف؛ لم يتم استبداله.".into()); }
+    if from.is_dir() {
+        let source_text=from.to_string_lossy().to_string();
+        let dest_text=to.to_string_lossy().to_string();
+        if path_is_within(&dest_text,&source_text) { return Err("لا يمكن نسخ مجلد إلى داخل نفسه.".into()); }
+        let mut count=0;
+        copy_directory_tree(&from,&to,0,&mut count)?;
+    } else if from.is_file() {
+        fs::copy(&from, &to).map_err(|e| format!("فشل نسخ الملف: {e}"))?;
+    } else { return Err("نوع العنصر غير مدعوم للنسخ.".into()); }
+    log_computer_action(&app, "نسخ ملف أو مجلد", &format!("{} → {}", source, destination), "success");
+    Ok(())
+}
+
+#[tauri::command]
+fn move_computer_file(app: AppHandle, source: String, destination: String) -> Result<(), String> {
+    let from = validate_computer_path(&app, &source)?;
+    if !from.is_file() && !from.is_dir() { return Err("نوع العنصر غير مدعوم للنقل.".into()); }
+    let to = validate_new_computer_path(&app, &destination)?;
+    if to.exists() { return Err("يوجد عنصر بالاسم نفسه في المكان الهدف؛ لم يتم استبداله.".into()); }
+    if from.is_dir() && path_is_within(&to.to_string_lossy(), &from.to_string_lossy()) { return Err("لا يمكن نقل مجلد إلى داخل نفسه.".into()); }
+    fs::rename(&from, &to).map_err(|e| format!("فشل نقل الملف أو المجلد: {e}"))?;
+    log_computer_action(&app, "نقل ملف أو مجلد", &format!("{} → {}", source, destination), "success");
+    Ok(())
+}
+
+#[tauri::command]
+fn rename_computer_file(app: AppHandle, path: String, new_name: String) -> Result<String, String> {
+    let from = validate_computer_path(&app, &path)?;
+    if !from.is_file() && !from.is_dir() { return Err("نوع العنصر غير مدعوم لإعادة التسمية.".into()); }
+    let name = new_name.trim();
+    if name.is_empty() || name.len() > 180 || name.chars().any(|c| matches!(c, '\\' | '/' | ':')) || name.chars().any(|c| c.is_control()) {
+        return Err("اسم الملف الجديد غير صالح.".into());
+    }
+    let parent = from.parent().ok_or_else(|| "تعذر تحديد مجلد الملف.".to_string())?;
+    let to = parent.join(name);
+    if to.exists() { return Err("يوجد ملف بالاسم الجديد بالفعل.".into()); }
+    fs::rename(&from, &to).map_err(|e| format!("فشلت إعادة تسمية الملف: {e}"))?;
+    let result = to.to_string_lossy().to_string();
+    log_computer_action(&app, "إعادة تسمية ملف أو مجلد", &format!("{} → {}", path, result), "success");
+    Ok(result)
+}
+
+
+
+#[tauri::command]
+fn get_system_resources() -> Result<serde_json::Value, String> {
+    #[cfg(windows)]
+    {
+        let script = r#"
+$ErrorActionPreference='Stop'
+$os=Get-CimInstance Win32_OperatingSystem
+$cpu=Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average
+$disk=Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | ForEach-Object {
+  [PSCustomObject]@{drive=$_.DeviceID;size=[double]$_.Size;free=[double]$_.FreeSpace}
+}
+$result=[PSCustomObject]@{
+  cpu_percent=[math]::Round($cpu.Average,1)
+  memory_total_mb=[math]::Round($os.TotalVisibleMemorySize/1024,0)
+  memory_free_mb=[math]::Round($os.FreePhysicalMemory/1024,0)
+  uptime_minutes=[math]::Round(((Get-Date)-$os.LastBootUpTime).TotalMinutes,0)
+  disks=@($disk)
+}
+[Console]::Write((ConvertTo-Json -InputObject $result -Depth 4 -Compress))
+"#;
+        let mut command=Command::new("powershell.exe");
+        command.args(["-NoProfile","-NonInteractive","-Command",script]);
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+        let output=command.output().map_err(|e|format!("تعذر قراءة موارد النظام: {e}"))?;
+        if !output.status.success(){return Err("تعذر قراءة موارد Windows.".into());}
+        serde_json::from_slice::<serde_json::Value>(&output.stdout)
+            .map_err(|e|format!("نتيجة موارد النظام غير صالحة: {e}"))
+    }
+    #[cfg(not(windows))]
+    { Ok(serde_json::json!({"platform":std::env::consts::OS})) }
+}
+
+#[tauri::command]
+fn open_computer_app(app: AppHandle, target: String) -> Result<String, String> {
+    let value=target.trim();
+    if value.is_empty() || value.len()>240 || value.chars().any(|c| c.is_control()) {
+        return Err("اسم البرنامج أو مساره غير صالح.".into());
+    }
+    #[cfg(windows)]
+    {
+        let mut command=Command::new("powershell.exe");
+        command.args(["-NoProfile","-NonInteractive","-Command",
+          "$ErrorActionPreference='Stop'; $v=$env:ABANOUBAI_OPEN_TARGET; if($v.Contains('!')){Start-Process -FilePath explorer.exe -ArgumentList ('shell:AppsFolder\\'+$v)}elseif(Test-Path -LiteralPath $v){Start-Process -FilePath $v}else{Start-Process -FilePath $v}; 'تم إرسال طلب التشغيل إلى Windows.'"]);
+        command.env("ABANOUBAI_OPEN_TARGET",value);
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+        let output=command.output().map_err(|e|format!("تعذر تشغيل البرنامج: {e}"))?;
+        if !output.status.success(){return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());}
+        log_computer_action(&app,"فتح برنامج",value,"success");
+        Ok(format!("تم إرسال طلب فتح {value} إلى Windows."))
+    }
+    #[cfg(not(windows))]
+    { let _=(app,value); Err("تشغيل البرامج متاح في نسخة Windows فقط.".into()) }
+}
+
+#[tauri::command]
+fn close_computer_app(app: AppHandle, process_name: String) -> Result<String, String> {
+    let value=process_name.trim().trim_end_matches(".exe").trim();
+    if value.is_empty() || value.len()>80 || !value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c,'_'|'-'|'.')) {
+        return Err("اسم العملية غير صالح. استخدم اسم البرنامج فقط دون مسار أو أوامر.".into());
+    }
+    let normalized=value.to_ascii_lowercase();
+    if matches!(normalized.as_str(),"system"|"smss"|"csrss"|"wininit"|"winlogon"|"services"|"lsass"|"svchost"|"explorer") {
+        return Err("تم رفض إغلاق عملية Windows حساسة لحماية النظام.".into());
+    }
+    #[cfg(windows)]
+    {
+        let script=r#"
+$ErrorActionPreference='Stop'
+$name=$env:ABANOUBAI_PROCESS_NAME
+$items=@(Get-Process -Name $name -ErrorAction SilentlyContinue)
+if($items.Count -eq 0){ 'ALREADY_CLOSED'; exit 0 }
+$requested=0
+foreach($p in $items){ try { if($p.CloseMainWindow()){ $requested++ } } catch {} }
+if($requested -gt 0){ "CLOSE_REQUESTED:$requested" } else { 'NO_MAIN_WINDOW' }
+"#;
+        let mut command=Command::new("powershell.exe");
+        command.args(["-NoProfile","-NonInteractive","-Command",script]);
+        command.env("ABANOUBAI_PROCESS_NAME",value);
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+        let output=command.output().map_err(|e|format!("تعذر إرسال طلب إغلاق آمن: {e}"))?;
+        if !output.status.success(){return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());}
+        let result=String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let message=if result=="ALREADY_CLOSED" {
+            format!("التطبيق {value} غير مفتوح بالفعل.")
+        } else if result=="NO_MAIN_WINDOW" {
+            format!("لم يُرسل Windows طلب إغلاق إلى {value} لأنه لا يملك نافذة رئيسية قابلة للإغلاق.")
+        } else if let Some(count)=result.strip_prefix("CLOSE_REQUESTED:") {
+            format!("أُرسل طلب إغلاق عادي إلى {count} عملية من {value}. قد يظهر للتطبيق طلب حفظ قبل الإغلاق؛ لم يُستخدم الإنهاء القسري.")
+        } else {
+            return Err("لم يتمكن التطبيق من التحقق من نتيجة طلب الإغلاق.".into());
+        };
+        log_computer_action(&app,"طلب إغلاق آمن لتطبيق",&message,"success");
+        Ok(message)
+    }
+    #[cfg(not(windows))]
+    { let _=(app,value); Err("إغلاق التطبيقات متاح في نسخة Windows فقط.".into()) }
+}
+
 #[cfg(test)]
-mod computer_access_tests {
+mod computer_path_tests {
     use super::path_is_within;
 
     #[test]
@@ -1472,6 +1758,273 @@ mod computer_access_tests {
             "C:\\Users\\Student\\Documents"
         ));
     }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct AgentTaskStep {
+    step_index: i64, title: String, tool: String, input_json: String,
+    status: String, attempts: i64, result: String, error: String,
+}
+#[derive(Serialize, Deserialize)]
+struct AgentTask {
+    id: String, goal: String, status: String, current_step: i64,
+    summary: String, created_at: String, updated_at: String,
+    steps: Vec<AgentTaskStep>,
+}
+#[derive(Deserialize)]
+struct AgentStepInput { title: String, tool: String, input: serde_json::Value }
+#[derive(Deserialize)]
+struct AgentTaskInput { goal: String, steps: Vec<AgentStepInput> }
+
+fn valid_agent_tool(tool: &str) -> bool {
+    matches!(tool, "search_computer_files" | "list_computer_files" | "read_computer_text_file" |
+        "copy_computer_file" | "move_computer_file" | "rename_computer_file" |
+        "get_system_resources" | "open_computer_app" | "close_computer_app")
+}
+
+#[tauri::command]
+fn create_agent_task(app: AppHandle, input: AgentTaskInput) -> Result<String, String> {
+    let goal=input.goal.trim();
+    if goal.is_empty() || goal.chars().count()>4000 { return Err("الهدف فارغ أو أطول من الحد المسموح.".into()); }
+    if input.steps.is_empty() || input.steps.len()>40 { return Err("يجب أن تحتوي الخطة على خطوة واحدة إلى 40 خطوة.".into()); }
+    for step in &input.steps {
+        if step.title.trim().is_empty() || step.title.chars().count()>240 || !valid_agent_tool(&step.tool) {
+            return Err("الخطة تحتوي خطوة أو أداة غير مدعومة.".into());
+        }
+        if serde_json::to_string(&step.input).map_err(|e|e.to_string())?.len()>16000 {
+            return Err("مدخلات إحدى الخطوات أكبر من الحد المسموح.".into());
+        }
+    }
+    let id=format!("agent-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos());
+    let mut conn=db(&app)?;
+    let tx=conn.transaction().map_err(|e|e.to_string())?;
+    tx.execute("INSERT INTO agent_tasks(id,goal,status) VALUES(?1,?2,'planned')",params![id,goal]).map_err(|e|e.to_string())?;
+    for (index,step) in input.steps.iter().enumerate() {
+        let json=serde_json::to_string(&step.input).map_err(|e|e.to_string())?;
+        tx.execute("INSERT INTO agent_task_steps(task_id,step_index,title,tool,input_json) VALUES(?1,?2,?3,?4,?5)",
+            params![id,index as i64,step.title.trim(),step.tool,json]).map_err(|e|e.to_string())?;
+    }
+    tx.commit().map_err(|e|e.to_string())?;
+    log_computer_action(&app,"إنشاء خطة وكيل محلي",&format!("{} — {} خطوات",goal,input.steps.len()),"success");
+    Ok(id)
+}
+
+#[tauri::command]
+fn list_agent_tasks(app: AppHandle) -> Result<Vec<AgentTask>, String> {
+    let conn=db(&app)?;
+    let mut stmt=conn.prepare("SELECT id,goal,status,current_step,summary,created_at,updated_at FROM agent_tasks ORDER BY updated_at DESC LIMIT 100").map_err(|e|e.to_string())?;
+    let rows=stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?))).map_err(|e|e.to_string())?;
+    let mut tasks=Vec::new();
+    for row in rows {
+        let (id,goal,status,current_step,summary,created_at,updated_at)=row.map_err(|e|e.to_string())?;
+        let mut steps_stmt=conn.prepare("SELECT step_index,title,tool,input_json,status,attempts,result,error FROM agent_task_steps WHERE task_id=?1 ORDER BY step_index").map_err(|e|e.to_string())?;
+        let steps=steps_stmt.query_map([&id],|r|Ok(AgentTaskStep{step_index:r.get(0)?,title:r.get(1)?,tool:r.get(2)?,input_json:r.get(3)?,status:r.get(4)?,attempts:r.get(5)?,result:r.get(6)?,error:r.get(7)?})).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
+        tasks.push(AgentTask{id,goal,status,current_step,summary,created_at,updated_at,steps});
+    }
+    Ok(tasks)
+}
+
+#[tauri::command]
+fn update_agent_step(app: AppHandle, task_id: String, step_index: i64, status: String, result: Option<String>, error: Option<String>) -> Result<(), String> {
+    if !matches!(status.as_str(),"running"|"succeeded"|"failed"|"skipped"|"pending") { return Err("حالة الخطوة غير صالحة.".into()); }
+    if step_index<0 { return Err("رقم الخطوة غير صالح.".into()); }
+    let result=result.unwrap_or_default(); let error=error.unwrap_or_default();
+    if result.len()>20000 || error.len()>8000 { return Err("نتيجة الخطوة أطول من الحد المسموح.".into()); }
+    let conn=db(&app)?;
+    let changed=conn.execute("UPDATE agent_task_steps SET status=?1,attempts=attempts+CASE WHEN ?1='running' THEN 1 ELSE 0 END,result=?2,error=?3,started_at=CASE WHEN ?1='running' THEN CURRENT_TIMESTAMP ELSE started_at END,finished_at=CASE WHEN ?1 IN ('succeeded','failed','skipped') THEN CURRENT_TIMESTAMP ELSE finished_at END WHERE task_id=?4 AND step_index=?5",
+        params![status,result,error,task_id,step_index]).map_err(|e|e.to_string())?;
+    if changed==0 { return Err("المهمة أو الخطوة غير موجودة.".into()); }
+    let next=conn.query_row("SELECT COALESCE(MIN(step_index),0) FROM agent_task_steps WHERE task_id=?1 AND status NOT IN ('succeeded','skipped')",[&task_id],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())?;
+    let remaining=conn.query_row("SELECT COUNT(*) FROM agent_task_steps WHERE task_id=?1 AND status NOT IN ('succeeded','skipped')",[&task_id],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())?;
+    let failed=conn.query_row("SELECT COUNT(*) FROM agent_task_steps WHERE task_id=?1 AND status='failed'",[&task_id],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())?;
+    let task_status=if remaining==0 { if failed>0 {"completed_with_errors"} else {"completed"} } else if status=="failed" {"paused"} else {"running"};
+    conn.execute("UPDATE agent_tasks SET current_step=?1,status=?2,updated_at=CURRENT_TIMESTAMP WHERE id=?3",params![next,task_status,task_id]).map_err(|e|e.to_string())?;
+    log_computer_action(&app,"تحديث تنفيذ مهمة وكيل",&format!("{} — الخطوة {} — {}",task_id,step_index+1,status),if status=="failed" {"error"} else {"success"});
+    Ok(())
+}
+
+#[tauri::command]
+fn set_agent_task_summary(app: AppHandle, task_id: String, summary: String) -> Result<(),String> {
+    if summary.len()>12000 { return Err("التقرير أطول من الحد المسموح.".into()); }
+    let conn=db(&app)?;
+    let changed=conn.execute("UPDATE agent_tasks SET summary=?1,updated_at=CURRENT_TIMESTAMP WHERE id=?2",params![summary,task_id]).map_err(|e|e.to_string())?;
+    if changed==0 { return Err("المهمة غير موجودة.".into()); }
+    Ok(())
+}
+
+#[tauri::command]
+fn resume_agent_task(app: AppHandle, task_id: String) -> Result<Option<AgentTaskStep>,String> {
+    let conn=db(&app)?;
+    let step=conn.query_row("SELECT step_index,title,tool,input_json,status,attempts,result,error FROM agent_task_steps WHERE task_id=?1 AND status IN ('pending','failed','running') ORDER BY step_index LIMIT 1",[&task_id],|r|Ok(AgentTaskStep{step_index:r.get(0)?,title:r.get(1)?,tool:r.get(2)?,input_json:r.get(3)?,status:r.get(4)?,attempts:r.get(5)?,result:r.get(6)?,error:r.get(7)?})).optional().map_err(|e|e.to_string())?;
+    if step.is_some() {
+        conn.execute("UPDATE agent_tasks SET status='running',current_step=?1,updated_at=CURRENT_TIMESTAMP WHERE id=?2",params![step.as_ref().unwrap().step_index,task_id]).map_err(|e|e.to_string())?;
+    }
+    Ok(step)
+}
+
+
+fn parse_agent_plan(raw: &str) -> Result<AgentTaskInput, String> {
+    let cleaned=raw.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
+    let start=cleaned.find('{').ok_or_else(||"لم ينتج Qwen كائن JSON للخطة.".to_string())?;
+    let end=cleaned.rfind('}').ok_or_else(||"خطة Qwen غير مكتملة.".to_string())?;
+    let plan: AgentTaskInput=serde_json::from_str(&cleaned[start..=end])
+        .map_err(|e|format!("صيغة خطة Qwen غير صالحة: {e}"))?;
+    if plan.steps.is_empty() || plan.steps.len()>12 { return Err("يجب أن تتضمن الخطة من خطوة إلى 12 خطوة.".into()); }
+    for step in &plan.steps {
+        if !valid_agent_tool(&step.tool) { return Err(format!("الأداة غير مسموحة في الخطة: {}",step.tool)); }
+        if step.title.trim().is_empty() || step.title.chars().count()>180 { return Err("عنوان إحدى الخطوات غير صالح.".into()); }
+        let required: &[&str]=match step.tool.as_str() {
+            "search_computer_files"=>&["path","query"],
+            "list_computer_files"=>&["path"],
+            "read_computer_text_file"=>&["path"],
+            "copy_computer_file"|"move_computer_file"=>&["source","destination"],
+            "rename_computer_file"=>&["path","new_name"],
+            "open_computer_app"=>&["target"],
+            "close_computer_app"=>&["process_name"],
+            "get_system_resources"=>&[],
+            _=>return Err("أداة غير مدعومة.".into())
+        };
+        for key in required {
+            if step.input.get(*key).and_then(|v|v.as_str()).map(|v|!v.trim().is_empty())!=Some(true) {
+                return Err(format!("الخطوة '{}' تفتقد الحقل المطلوب '{}'.",step.title,key));
+            }
+        }
+        if step.tool=="get_system_resources" && !step.input.is_object() { return Err("مدخلات أداة الموارد يجب أن تكون كائنًا.".into()); }
+    }
+    Ok(plan)
+}
+
+#[tauri::command]
+async fn plan_agent_task(app: AppHandle, state: State<'_, RuntimeState>, goal: String) -> Result<AgentTask, String> {
+    let goal=goal.trim().to_string();
+    if goal.is_empty() || goal.chars().count()>3000 { return Err("اكتب هدفًا من 1 إلى 3000 حرف.".into()); }
+    ensure_server(&app,&state,"qwen3-0.6b").await?;
+    let overview=get_computer_overview(app.clone())?;
+    let folders=overview.get("folders").cloned().unwrap_or(serde_json::json!([]));
+    let system=format!(r#"أنت مخطط مهام محلي داخل Windows. أعد JSON صالحًا فقط بلا Markdown ولا شرح.
+المخطط المطلوب: {{"goal":"الهدف المختصر","steps":[{{"title":"وصف واضح","tool":"اسم أداة","input":{{}}}}]}}
+الأدوات المسموحة ومدخلاتها:
+- search_computer_files: path, query
+- list_computer_files: path
+- read_computer_text_file: path
+- copy_computer_file: source, destination
+- move_computer_file: source, destination
+- rename_computer_file: path, new_name
+- get_system_resources: {{}}
+- open_computer_app: target
+- close_computer_app: process_name
+المجلدات المتاحة والمصرح بها فقط: {folders}
+قواعد صارمة: 1) استخدم المسارات الموجودة حرفيًا ضمن المجلدات المصرح بها، ولا تخترع مسارات. 2) لا تنفذ حذفًا أو تثبيتًا أو تغيير إعدادات النظام أو أوامر طرفية أو أوامر PowerShell. 3) لا تستخدم إلا الأدوات أعلاه. 4) لا تتجاوز 8 خطوات. 5) إذا كان المطلوب يحتاج معلومات غير موجودة أو مسارًا غير مصرح، أنشئ خطوة قراءة/بحث فقط أو أعد خطة خطوة واحدة توضح النقص في title واستخدم get_system_resources فقط إذا كان ذا صلة. 6) لا تكرر الخطوات. 7) لا تخترع نتائج؛ كل خطوة أداة فعلية."#);
+    let settings=ChatSettings{temperature:0.7,max_tokens:768,context_messages:2,threads:2};
+    let messages=vec![
+        serde_json::json!({"role":"system","content":system}),
+        serde_json::json!({"role":"user","content":goal})
+    ];
+    let mut last_error=String::new();
+    let mut previous_raw=String::new();
+    for attempt in 0..2 {
+        let prompt_messages=if attempt==0 { messages.clone() } else {
+            vec![
+                serde_json::json!({"role":"system","content":"أصلح JSON السابق ليطابق المخطط. أعد JSON صالحًا فقط. لا تضف أدوات غير مسموحة ولا تغيّر الهدف."}),
+                serde_json::json!({"role":"user","content":format!("الهدف: {goal}\\nالخطة السابقة: {previous_raw}\\nخطأ التحقق: {last_error}")})
+            ]
+        };
+        let raw=ask_local(&app,QWEN3_PORT,&prompt_messages,&settings,"agent-plan").await?;
+        previous_raw=raw.clone();
+        match parse_agent_plan(&raw) {
+            Ok(mut plan)=>{
+                plan.goal=goal.clone();
+                let id=create_agent_task(app.clone(),plan)?;
+                let task=list_agent_tasks(app.clone())?.into_iter().find(|t|t.id==id).ok_or_else(||"تم حفظ الخطة لكن تعذر قراءتها.".to_string())?;
+                let _=app.emit("agent-task-updated",&task);
+                return Ok(task);
+            },
+            Err(e)=>last_error=e
+        }
+    }
+    Err(format!("تعذر اعتماد خطة قابلة للتحقق من Qwen: {last_error}"))
+}
+
+fn execute_agent_tool(app: AppHandle, tool: &str, input: &serde_json::Value) -> Result<serde_json::Value,String> {
+    let string=|key:&str| input.get(key).and_then(|v|v.as_str()).map(str::to_string).ok_or_else(||format!("مدخل الأداة يفتقد {key}"));
+    match tool {
+        "search_computer_files"=>serde_json::to_value(search_computer_files(app,string("path")?,string("query")?)?).map_err(|e|e.to_string()),
+        "list_computer_files"=>serde_json::to_value(list_computer_files(app,string("path")?)?).map_err(|e|e.to_string()),
+        "read_computer_text_file"=>Ok(serde_json::json!({"content":read_computer_text_file(app,string("path")?)?})),
+        "copy_computer_file"=>{
+            let source=string("source")?; let destination=string("destination")?;
+            copy_computer_file(app.clone(),source.clone(),destination.clone())?;
+            let target=PathBuf::from(&destination);
+            if !target.exists() || !PathBuf::from(&source).exists() { return Err("فشل التحقق بعد النسخ: لم يظهر الملف الهدف أو اختفى المصدر.".into()); }
+            Ok(serde_json::json!({"source":source,"destination":destination,"verified":true}))
+        },
+        "move_computer_file"=>{
+            let source=string("source")?; let destination=string("destination")?;
+            move_computer_file(app,source.clone(),destination.clone())?;
+            if PathBuf::from(&source).exists() || !PathBuf::from(&destination).exists() { return Err("فشل التحقق بعد النقل.".into()); }
+            Ok(serde_json::json!({"source":source,"destination":destination,"verified":true}))
+        },
+        "rename_computer_file"=>{
+            let path=string("path")?; let new_name=string("new_name")?;
+            let renamed=rename_computer_file(app,path.clone(),new_name)?;
+            if !PathBuf::from(&renamed).exists() { return Err("فشل التحقق بعد إعادة التسمية.".into()); }
+            Ok(serde_json::json!({"path":renamed,"verified":true}))
+        },
+        "get_system_resources"=>get_system_resources(),
+        "open_computer_app"=>Ok(serde_json::json!({"message":open_computer_app(app,string("target")?)?})),
+        "close_computer_app"=>Ok(serde_json::json!({"message":close_computer_app(app,string("process_name")?)?})),
+        _=>Err("الأداة غير مدرجة في قائمة التنفيذ الآمن.".into())
+    }
+}
+
+#[tauri::command]
+async fn run_agent_task(app: AppHandle, task_id: String) -> Result<AgentTask,String> {
+    if !task_id.starts_with("agent-") { return Err("معرّف المهمة غير صالح.".into()); }
+    let initial=list_agent_tasks(app.clone())?.into_iter().find(|t|t.id==task_id).ok_or_else(||"المهمة غير موجودة.".to_string())?;
+    if matches!(initial.status.as_str(),"completed"|"completed_with_errors") { return Ok(initial); }
+    let conn=db(&app)?;
+    conn.execute("UPDATE agent_tasks SET status='running',updated_at=CURRENT_TIMESTAMP WHERE id=?1",[&task_id]).map_err(|e|e.to_string())?;
+    let _=app.emit("agent-task-progress",serde_json::json!({"task_id":task_id,"status":"running"}));
+    let total_steps=initial.steps.len();
+    let pending=initial.steps.into_iter().filter(|s|!matches!(s.status.as_str(),"succeeded"|"skipped")).collect::<Vec<_>>();
+    for step in pending {
+        let mut succeeded=false;
+        let mut last_error=String::new();
+        for _ in 0..3 {
+            update_agent_step(app.clone(),task_id.clone(),step.step_index,"running".into(),None,None)?;
+            let parsed:serde_json::Value=serde_json::from_str(&step.input_json).map_err(|e|format!("مدخلات الخطوة تالفة: {e}"))?;
+            let app_for_tool=app.clone(); let tool=step.tool.clone();
+            let outcome=tokio::task::spawn_blocking(move||execute_agent_tool(app_for_tool,&tool,&parsed)).await.map_err(|e|format!("تعذر تشغيل أداة Windows: {e}"))?;
+            match outcome {
+                Ok(value)=>{
+                    let serialized=serde_json::to_string(&value).unwrap_or_else(|_|"{}".into());
+                    update_agent_step(app.clone(),task_id.clone(),step.step_index,"succeeded".into(),Some(serialized),None)?;
+                    let _=app.emit("agent-task-progress",serde_json::json!({"task_id":task_id,"step_index":step.step_index,"status":"succeeded","title":step.title}));
+                    succeeded=true; break;
+                },
+                Err(error)=>{
+                    last_error=error;
+                    update_agent_step(app.clone(),task_id.clone(),step.step_index,"failed".into(),None,Some(last_error.clone()))?;
+                    let _=app.emit("agent-task-progress",serde_json::json!({"task_id":task_id,"step_index":step.step_index,"status":"retrying","error":last_error}));
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+            }
+        }
+        if !succeeded {
+            let report=format!("توقفت المهمة عند الخطوة {} من {}.\nالخطوة: {}\nالأداة: {}\nالسبب بعد 3 محاولات: {}\nيمكن استئناف المهمة لاحقًا بعد معالجة السبب.",step.step_index+1,total_steps,step.title,step.tool,last_error);
+            set_agent_task_summary(app.clone(),task_id.clone(),report)?;
+            let tasks=list_agent_tasks(app.clone())?;
+            return tasks.into_iter().find(|t|t.id==task_id).ok_or_else(||"تعذر تحميل حالة المهمة بعد التوقف.".into());
+        }
+    }
+    let final_task=list_agent_tasks(app.clone())?.into_iter().find(|t|t.id==task_id).ok_or_else(||"تعذر تحميل المهمة بعد التنفيذ.".to_string())?;
+    let succeeded=final_task.steps.iter().filter(|s|s.status=="succeeded").count();
+    let failed=final_task.steps.iter().filter(|s|s.status=="failed").count();
+    let report=format!("تقرير التنفيذ\nالهدف: {}\nالخطوات الناجحة: {} من {}\nالخطوات الفاشلة: {}\nالحالة: {}",final_task.goal,succeeded,final_task.steps.len(),failed,if failed==0 {"اكتملت"} else {"اكتملت مع أخطاء"});
+    set_agent_task_summary(app.clone(),task_id.clone(),report)?;
+    let updated=list_agent_tasks(app.clone())?.into_iter().find(|t|t.id==task_id).ok_or_else(||"تعذر قراءة التقرير النهائي.".to_string())?;
+    let _=app.emit("agent-task-updated",&updated);
+    Ok(updated)
 }
 
 fn main() {
@@ -1498,7 +2051,7 @@ fn main() {
             Ok(())
         })
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,get_chat_settings,save_chat_settings,export_conversations,import_conversations,list_conversations,create_conversation,rename_conversation,delete_conversation,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file])
+        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,get_chat_settings,save_chat_settings,export_conversations,import_conversations,list_conversations,create_conversation,rename_conversation,delete_conversation,set_conversation_archived,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file,search_computer_files,copy_computer_file,move_computer_file,rename_computer_file,get_system_resources,open_computer_app,close_computer_app,create_agent_task,list_agent_tasks,update_agent_step,set_agent_task_summary,resume_agent_task,plan_agent_task,run_agent_task])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
@@ -1506,6 +2059,72 @@ fn main() {
                 stop_child(&app_handle.state::<RuntimeState>());
             }
         });
+}
+
+#[cfg(test)]
+mod agent_planning_tests {
+    use super::{parse_agent_plan, valid_agent_tool};
+
+    #[test]
+    fn accepts_only_allowlisted_windows_tools() {
+        assert!(valid_agent_tool("list_computer_files"));
+        assert!(valid_agent_tool("get_system_resources"));
+        assert!(valid_agent_tool("close_computer_app"));
+        assert!(!valid_agent_tool("run_powershell"));
+        assert!(!valid_agent_tool("delete_computer_file"));
+    }
+
+    #[test]
+    fn validates_plan_json_and_required_arguments() {
+        let valid=r#"{"goal":"عرض ملفات المستندات","steps":[{"title":"عرض المجلد","tool":"list_computer_files","input":{"path":"C:\\Users\\Student\\Documents"}}]}"#;
+        assert!(parse_agent_plan(valid).is_ok());
+        let invalid=r#"{"goal":"حذف الملفات","steps":[{"title":"حذف","tool":"delete_computer_file","input":{"path":"C:\\Users\\Student\\Documents"}}]}"#;
+        assert!(parse_agent_plan(invalid).is_err());
+        let missing=r#"{"goal":"عرض الملفات","steps":[{"title":"بحث","tool":"search_computer_files","input":{"path":"C:\\Users\\Student\\Documents"}}]}"#;
+        assert!(parse_agent_plan(missing).is_err());
+    }
+}
+
+
+#[cfg(test)]
+mod conversation_archive_migration_tests {
+    use super::ensure_conversation_archive_column;
+    use rusqlite::Connection;
+
+    #[test]
+    fn archive_migration_is_idempotent_and_preserves_existing_chats() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE conversations(id TEXT PRIMARY KEY,title TEXT NOT NULL);
+             INSERT INTO conversations(id,title) VALUES('chat-existing','محادثة قديمة');"
+        ).unwrap();
+
+        ensure_conversation_archive_column(&conn).unwrap();
+        ensure_conversation_archive_column(&conn).unwrap();
+
+        let title: String = conn.query_row(
+            "SELECT title FROM conversations WHERE id='chat-existing'", [], |row| row.get(0)
+        ).unwrap();
+        let column_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('conversations') WHERE name='archived_at'",
+            [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(title, "محادثة قديمة");
+        assert_eq!(column_count, 1);
+    }
+}
+
+#[cfg(test)]
+mod model_artifact_tests {
+    use super::model_size_valid;
+
+    #[test]
+    fn accepts_only_the_expected_small_model_size_band() {
+        assert!(model_size_valid(397_807_936, 397_000_000));
+        assert!(model_size_valid(390_000_000, 397_000_000));
+        assert!(!model_size_valid(380_000_000, 397_000_000));
+        assert!(!model_size_valid(410_000_001, 397_000_000));
+    }
 }
 
 #[cfg(test)]
@@ -1533,3 +2152,30 @@ mod memory_safety_tests {
         assert!(!is_sensitive_memory("The project uses Qwen 0.5B and Llama 1B."));
     }
 }
+
+#[cfg(test)]
+mod computer_access_tests {
+    use super::path_is_within;
+
+    #[test]
+    fn approved_paths_are_limited_to_selected_root() {
+        assert!(path_is_within(
+            "C:\\Users\\Student\\Documents\\notes.txt",
+            "C:\\Users\\Student\\Documents"
+        ));
+        assert!(path_is_within(
+            "c:/users/student/documents",
+            "C:\\Users\\Student\\Documents\\"
+        ));
+        assert!(!path_is_within(
+            "C:\\Users\\Student\\Documents-old\\secrets.txt",
+            "C:\\Users\\Student\\Documents"
+        ));
+        assert!(!path_is_within(
+            "C:\\Windows\\System32",
+            "C:\\Users\\Student\\Documents"
+        ));
+    }
+}
+
+

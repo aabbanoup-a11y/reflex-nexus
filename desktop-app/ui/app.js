@@ -5,7 +5,48 @@ let busy = false;
 let modelReady = false;
 let activeConversationId = null;
 let conversations = [];
+let showArchivedConversations = false;
 
+
+let activePage = "home";
+let pageHistory = ["home"];
+let pageHistoryIndex = 0;
+function setPage(page, record=true) {
+  if (!["home","computer"].includes(page)) return;
+  activePage=page;
+  $("home-page").hidden=page!=="home";
+  $("computer-page").hidden=page!=="computer";
+  document.querySelectorAll(".nav-item[data-page]").forEach(button=>button.classList.toggle("active",button.dataset.page===page));
+  if(record && pageHistory[pageHistoryIndex]!==page) {
+    pageHistory=pageHistory.slice(0,pageHistoryIndex+1);
+    pageHistory.push(page);
+    pageHistoryIndex=pageHistory.length-1;
+  }
+  $("nav-back").disabled=pageHistoryIndex<=0;
+  $("nav-forward").disabled=pageHistoryIndex>=pageHistory.length-1;
+  closeSidebar();
+}
+function movePageHistory(delta) {
+  const next=pageHistoryIndex+delta;
+  if(next<0||next>=pageHistory.length) return;
+  pageHistoryIndex=next;
+  setPage(pageHistory[next],false);
+}
+function openSidebar() {
+  $("app-sidebar").classList.add("open");
+  $("sidebar-backdrop").hidden=false;
+  $("sidebar-toggle").setAttribute("aria-expanded","true");
+}
+function closeSidebar() {
+  $("app-sidebar").classList.remove("open");
+  $("sidebar-backdrop").hidden=true;
+  $("sidebar-toggle").setAttribute("aria-expanded","false");
+}
+$("sidebar-toggle").addEventListener("click",()=> $("app-sidebar").classList.contains("open")?closeSidebar():openSidebar());
+$("sidebar-backdrop").addEventListener("click",closeSidebar);
+$("nav-back").addEventListener("click",()=>movePageHistory(-1));
+$("nav-forward").addEventListener("click",()=>movePageHistory(1));
+document.querySelectorAll(".nav-item[data-page]").forEach(button=>button.addEventListener("click",()=>setPage(button.dataset.page)));
 function bubble(role, content) {
   const item = document.createElement("article");
   item.className = "bubble " + (role === "user" ? "user" : "assistant");
@@ -53,7 +94,7 @@ function renderHistory() {
   const query = $("history-search").value.trim().toLocaleLowerCase();
   const list = $("history-list");
   list.replaceChildren();
-  const filtered = conversations.filter((item) => item.title.toLocaleLowerCase().includes(query));
+  const filtered = conversations.filter((item) => Boolean(item.archived) === showArchivedConversations && item.title.toLocaleLowerCase().includes(query));
   if (!filtered.length) {
     const empty = document.createElement("p");
     empty.className = "history-empty";
@@ -72,6 +113,20 @@ function renderHistory() {
     open.addEventListener("click", () => openConversation(conversation.id));
     const menu = document.createElement("div");
     menu.className = "history-actions";
+    const archive = document.createElement("button");
+    archive.type = "button";
+    archive.textContent = conversation.archived ? "استعادة" : "أرشفة";
+    archive.title = conversation.archived ? "استعادة المحادثة من الأرشيف" : "نقل المحادثة إلى الأرشيف";
+    archive.addEventListener("click", async () => {
+      try {
+        await invoke("set_conversation_archived", { id: conversation.id, archived: !conversation.archived });
+        await refreshHistory();
+        if (!conversation.archived && activeConversationId === conversation.id) {
+          activeConversationId = null;
+          await startNewConversation();
+        }
+      } catch (error) { $("notice").textContent = "تعذر تحديث الأرشيف: " + String(error); }
+    });
     const rename = document.createElement("button");
     rename.type = "button";
     rename.textContent = "تعديل";
@@ -99,7 +154,7 @@ function renderHistory() {
         }
       } catch (error) { $("notice").textContent = "تعذر حذف المحادثة: " + String(error); }
     });
-    menu.append(rename, remove);
+    menu.append(archive, rename, remove);
     row.append(open, menu);
     list.append(row);
   }
@@ -111,6 +166,7 @@ async function refreshHistory() {
 }
 
 async function openConversation(id) {
+  setPage("home");
   activeConversationId = id;
   const conversation = conversations.find((item) => item.id === id);
   $("conversation-title").textContent = conversation?.title || "محادثة";
@@ -122,6 +178,7 @@ async function openConversation(id) {
 }
 
 async function startNewConversation() {
+  setPage("home");
   activeConversationId = await invoke("create_conversation");
   $("conversation-title").textContent = "محادثة جديدة";
   $("chat").replaceChildren($("welcome"));
@@ -133,9 +190,12 @@ async function startNewConversation() {
 async function initialize() {
   try {
     const models = await invoke("list_models");
-    const qwen = models.find((model) => model.id === "qwen-0.5b");
+    const qwen = models.find((model) => model.id === "qwen3-0.6b");
     setReady(Boolean(qwen?.downloaded));
     await refreshHistory();
+    await refreshAgentTasks();
+    const interrupted = agentTasks.filter(task => task.status === "running");
+    if (interrupted.length) $("agent-status").textContent = "توجد " + interrupted.length + " مهمة محفوظة من جلسة سابقة. راجع خططها واضغط «استكمال المهمة» لبدء الاستئناف؛ لن يبدأ التنفيذ تلقائيًا عند فتح التطبيق.";
     if (!conversations.length) {
       await startNewConversation();
     } else {
@@ -147,8 +207,10 @@ async function initialize() {
   }
 }
 
+  setPage("home",false);
+
 listen("model-download-progress", (event) => {
-  if (event.payload.id !== "qwen-0.5b") return;
+  if (event.payload.id !== "qwen3-0.6b") return;
   const percent = Math.max(0, Math.min(100, event.payload.percent || 0));
   $("progress").style.width = percent + "%";
   $("download-status").textContent = "جارٍ تنزيل النموذج: " + percent + "%";
@@ -160,7 +222,7 @@ $("download").addEventListener("click", async () => {
   button.textContent = "جارٍ التنزيل...";
   $("download-status").textContent = "قد يستغرق التنزيل بعض الوقت حسب سرعة الإنترنت.";
   try {
-    await invoke("download_model", { id: "qwen-0.5b" });
+    await invoke("download_model", { id: "qwen3-0.6b" });
     $("progress").style.width = "100%";
     setReady(true);
     $("prompt").focus();
@@ -175,6 +237,12 @@ $("new-chat").addEventListener("click", () => startNewConversation().catch((erro
   $("notice").textContent = "تعذر إنشاء محادثة: " + String(error);
 }));
 $("history-search").addEventListener("input", renderHistory);
+$("toggle-archive").addEventListener("click", () => {
+  showArchivedConversations = !showArchivedConversations;
+  $("toggle-archive").textContent = showArchivedConversations ? "عرض المحادثات" : "عرض الأرشيف";
+  $("toggle-archive").setAttribute("aria-pressed", String(showArchivedConversations));
+  renderHistory();
+});
 
 $("composer").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -289,5 +357,271 @@ listen("chat-token", (event) => {
     $("chat").scrollTop = $("chat").scrollHeight;
   }
 });
+
+
+let computerOverview = null;
+function computerMessage(message) { $("computer-status").textContent = message; }
+function activeComputerPath() { return $("computer-folder").value; }
+
+let agentTasks = [];
+let agentBusy = false;
+function renderAgentTasks() {
+  const root=$("agent-task-list"); if(!root) return;
+  root.replaceChildren();
+  for (const task of agentTasks) {
+    const card=document.createElement("article"); card.className="agent-task-card";
+    const title=document.createElement("strong"); title.textContent=task.goal; card.append(title);
+    const status=document.createElement("div"); status.className="muted"; status.textContent="الحالة: "+task.status+" — الخطوة الحالية: "+(task.current_step+1)+"/"+task.steps.length; card.append(status);
+    for (const step of task.steps) {
+      const row=document.createElement("div"); row.className="agent-step";
+      row.textContent=(step.step_index+1)+". "+step.title+" — "+step.status+" — محاولات: "+step.attempts;
+      if(step.error) row.title=step.error;
+      card.append(row);
+    }
+    if(task.summary) {
+      const report=document.createElement("pre"); report.className="agent-report"; report.textContent=task.summary; card.append(report);
+    }
+    if(["planned","paused","running"].includes(task.status)) {
+      const resume=document.createElement("button"); resume.type="button"; resume.className="toolbar-button";
+      resume.textContent=task.status==="planned"?"موافقة وبدء التنفيذ":task.status==="running"?"استكمال المهمة":"استئناف التنفيذ";
+      resume.disabled=agentBusy;
+      resume.addEventListener("click",()=>{
+        if (task.status==="planned" && !window.confirm("الخطة وخطواتها ظاهرة أمامك. هل أبدأ التنفيذ الآن؟ لن ينفذ التطبيق أي خطوة إذا اخترت إلغاء.")) return;
+        runAgentTask(task.id);
+      });
+      card.append(resume);
+    }
+    root.append(card);
+  }
+  if(!agentTasks.length) { const empty=document.createElement("p"); empty.className="muted"; empty.textContent="لا توجد مهام محفوظة بعد."; root.append(empty); }
+}
+async function refreshAgentTasks() {
+  try { agentTasks=await invoke("list_agent_tasks"); renderAgentTasks(); }
+  catch(error) { $("agent-status").textContent="تعذر تحميل المهام: "+String(error); }
+}
+async function runAgentTask(id) {
+  if(agentBusy) return;
+  agentBusy=true; $("agent-plan-run").disabled=true;
+  $("agent-status").textContent="جارٍ تنفيذ الخطوات والتحقق من النتائج...";
+  try {
+    const task=await invoke("run_agent_task",{taskId:id});
+    agentTasks=[task,...agentTasks.filter(item=>item.id!==task.id)]; renderAgentTasks();
+    $("agent-status").textContent=task.status==="completed"?"اكتملت المهمة. راجع التقرير النهائي.":"توقفت المهمة مع حفظ حالتها؛ راجع الخطأ ثم استأنفها.";
+  } catch(error) { $("agent-status").textContent="تعذر تنفيذ المهمة: "+String(error); }
+  finally { agentBusy=false; $("agent-plan-run").disabled=false; await refreshAgentTasks(); }
+}
+$("agent-plan-run").addEventListener("click",async()=>{
+  const goal=$("agent-goal").value.trim();
+  if(!goal||agentBusy) return;
+  agentBusy=true; $("agent-plan-run").disabled=true;
+  $("agent-status").textContent="Qwen يحلل الهدف وينشئ خطة قابلة للتحقق...";
+  try {
+    const task=await invoke("plan_agent_task",{goal});
+    agentTasks=[task,...agentTasks.filter(item=>item.id!==task.id)]; renderAgentTasks();
+    $("agent-status").textContent="تم إنشاء الخطة وحفظها. راجع الخطوات الظاهرة، ثم اختر «موافقة وبدء التنفيذ» إذا أردت تنفيذها.";
+    agentBusy=false;
+    renderAgentTasks();
+    $("agent-plan-run").disabled=false;
+  } catch(error) {
+    $("agent-status").textContent="تعذر إنشاء الخطة أو تنفيذها: "+String(error);
+    agentBusy=false; $("agent-plan-run").disabled=false;
+    await refreshAgentTasks();
+  }
+});
+listen("agent-task-progress",async(event)=>{
+  if(event.payload?.status==="retrying") $("agent-status").textContent="حدث خطأ في خطوة؛ تجري إعادة المحاولة...";
+  await refreshAgentTasks();
+});
+listen("agent-task-updated",refreshAgentTasks);
+async function refreshComputerOverview() {
+  try {
+    computerOverview = await invoke("get_computer_overview");
+    const select = $("computer-folder");
+    const previous = select.value;
+    select.replaceChildren();
+    for (const folder of computerOverview.folders || []) {
+      const option = document.createElement("option");
+      option.value = folder.path;
+      option.textContent = folder.name + (folder.is_default ? " (افتراضي)" : "");
+      select.append(option);
+    }
+    if ([...select.options].some(option => option.value === previous)) select.value = previous;
+    computerMessage("الجهاز: " + computerOverview.computer_name + " — وضع الوصول المحلي للمجلدات المصرح بها.");
+  } catch (error) { computerMessage("تعذر قراءة معلومات الكمبيوتر: " + String(error)); }
+}
+async function showComputerFiles(path) {
+  const items = await invoke("list_computer_files", { path });
+  const root = $("computer-results");
+  root.replaceChildren();
+  for (const item of items) {
+    const row = document.createElement("div");
+    row.className = "computer-file-row";
+    const name = document.createElement("span");
+    name.textContent = (item.is_dir ? "📁 " : "📄 ") + item.name;
+    name.title = item.path;
+    row.append(name);
+    if (!item.is_dir) {
+      const read = document.createElement("button");
+      read.type = "button"; read.textContent = "قراءة";
+      read.addEventListener("click", async () => {
+        try {
+          const content = await invoke("read_computer_text_file", { path:item.path });
+          $("prompt").value += ($("prompt").value ? "\n\n" : "") + "حلل الملف التالي:\n" + content;
+          $("prompt").focus();
+          computerMessage("تم تحميل محتوى الملف إلى المحادثة.");
+        } catch (error) { computerMessage(String(error)); }
+      });
+      const rename = document.createElement("button");
+      rename.type = "button"; rename.textContent = "إعادة تسمية";
+      rename.addEventListener("click", async () => {
+        const next = window.prompt("الاسم الجديد:", item.name);
+        if (!next || !next.trim()) return;
+        try { await invoke("rename_computer_file", { path:item.path, newName:next.trim() }); await showComputerFiles(path); computerMessage("تمت إعادة التسمية."); }
+        catch (error) { computerMessage(String(error)); }
+      });
+      const copy = document.createElement("button");
+      copy.type = "button"; copy.textContent = "نسخ";
+      copy.addEventListener("click", async () => {
+        const destination = window.prompt("المسار الكامل للنسخة الجديدة:");
+        if (!destination) return;
+        try { await invoke("copy_computer_file", { source:item.path, destination }); await showComputerFiles(path); computerMessage("تم نسخ الملف."); }
+        catch (error) { computerMessage(String(error)); }
+      });
+      const move = document.createElement("button");
+      move.type = "button"; move.textContent = "نقل";
+      move.addEventListener("click", async () => {
+        const destination = window.prompt("المسار الكامل للمكان الجديد:");
+        if (!destination) return;
+        try { await invoke("move_computer_file", { source:item.path, destination }); await showComputerFiles(path); computerMessage("تم نقل الملف."); }
+        catch (error) { computerMessage(String(error)); }
+      });
+      row.append(read, rename, copy, move);
+    }
+    root.append(row);
+  }
+  computerMessage("تم عرض " + items.length + " عنصر.");
+}
+$("computer-add-folder").addEventListener("click", async () => {
+  try {
+    const folder = await invoke("choose_computer_folder");
+    if (folder) { await refreshComputerOverview(); $("computer-folder").value = folder.path; computerMessage("تمت إضافة المجلد: " + folder.path); }
+  } catch(error) { computerMessage("تعذرت إضافة المجلد: " + String(error)); }
+});
+$("computer-revoke-folder").addEventListener("click", async () => {
+  const path = activeComputerPath();
+  if (!path) return;
+  try {
+    await invoke("revoke_computer_folder", {path});
+    await refreshComputerOverview();
+    $("computer-results").replaceChildren();
+    computerMessage("تم إلغاء وصول التطبيق إلى المجلد المحدد.");
+  } catch(error) { computerMessage("تعذر إلغاء الوصول: " + String(error)); }
+});
+$("computer-copy").addEventListener("click", async () => {
+  try {
+    await invoke("copy_computer_file", {source:$("computer-source-path").value, destination:$("computer-target-path").value});
+    computerMessage("اكتملت عملية النسخ.");
+  } catch(error) { computerMessage("فشل النسخ: " + String(error)); }
+});
+$("computer-move").addEventListener("click", async () => {
+  try {
+    await invoke("move_computer_file", {source:$("computer-source-path").value, destination:$("computer-target-path").value});
+    computerMessage("اكتملت عملية النقل.");
+    await refreshComputerOverview();
+  } catch(error) { computerMessage("فشل النقل: " + String(error)); }
+});
+$("computer-rename").addEventListener("click", async () => {
+  try {
+    const path = await invoke("rename_computer_file", {path:$("computer-source-path").value, newName:$("computer-new-name").value});
+    $("computer-source-path").value = path;
+    computerMessage("تمت إعادة التسمية.");
+  } catch(error) { computerMessage("فشلت إعادة التسمية: " + String(error)); }
+});
+$("computer-list-btn").addEventListener("click", async () => {
+  try { await showComputerFiles(activeComputerPath()); } catch (error) { computerMessage(String(error)); }
+});
+$("computer-search-btn").addEventListener("click", async () => {
+  try {
+    const results = await invoke("search_computer_files", { path:activeComputerPath(), query:$("computer-query").value });
+    const root = $("computer-results"); root.replaceChildren();
+    for (const item of results) {
+      const row = document.createElement("div"); row.className = "computer-file-row";
+      const label = document.createElement("span"); label.textContent = (item.is_dir ? "📁 " : "📄 ") + item.name; label.title = item.path;
+      row.append(label);
+      if (!item.is_dir) {
+        const read = document.createElement("button"); read.type = "button"; read.textContent = "قراءة";
+        read.addEventListener("click", async () => {
+          try { const content = await invoke("read_computer_text_file", {path:item.path}); $("prompt").value += ($("prompt").value ? "\n\n" : "") + "حلل الملف التالي:\n" + content; $("prompt").focus(); }
+          catch(error) { computerMessage(String(error)); }
+        });
+        row.append(read);
+      }
+      root.append(row);
+    }
+    computerMessage("نتائج البحث: " + results.length);
+  } catch (error) { computerMessage("فشل البحث: " + String(error)); }
+});
+$("computer-open-app").addEventListener("click", async () => {
+  try {
+    const result = await invoke("open_computer_app", { target:$("computer-app-target").value });
+    computerMessage(result);
+  } catch(error) { computerMessage("تعذر فتح البرنامج: " + String(error)); }
+});
+$("computer-close-app").addEventListener("click", async () => {
+  try {
+    const result = await invoke("close_computer_app", { processName:$("computer-process-name").value });
+    computerMessage(result);
+  } catch(error) { computerMessage("تعذر إغلاق البرنامج: " + String(error)); }
+});
+$("computer-resources").addEventListener("click", async () => {
+  try {
+    const data = await invoke("get_system_resources");
+    $("computer-resource-output").textContent = JSON.stringify(data, null, 2);
+    computerMessage("تم تحديث قراءة موارد النظام.");
+  } catch(error) { computerMessage("تعذر قراءة الموارد: " + String(error)); }
+});
+$("computer-show-apps").addEventListener("click", async () => {
+  try {
+    const data = await invoke("get_computer_overview");
+    const root = $("computer-results"); root.replaceChildren();
+    const sections = [
+      ["البرامج المثبتة", data.installed_apps || [], item => item.name + (item.version ? " — " + item.version : "")],
+      ["برامج قائمة ابدأ", data.start_apps || [], item => item.name],
+      ["النوافذ والعمليات المفتوحة", data.running_apps || [], item => item.name + " — " + item.window + " (PID " + item.pid + ")"]
+    ];
+    for (const [title, items, render] of sections) {
+      const heading = document.createElement("strong"); heading.textContent = title + " (" + items.length + ")";
+      root.append(heading);
+      for (const item of items.slice(0, 80)) {
+        const row = document.createElement("div"); row.className = "computer-file-row";
+        const label = document.createElement("span"); label.textContent = render(item); row.append(label);
+        if (item.name && item.source === "Start Menu" && item.app_id) {
+          const launch = document.createElement("button"); launch.type = "button"; launch.textContent = "فتح";
+          launch.addEventListener("click", async () => {
+            try { computerMessage(await invoke("open_computer_app", {target:item.app_id})); }
+            catch(error) { computerMessage(String(error)); }
+          });
+          row.append(launch);
+        }
+        root.append(row);
+      }
+    }
+    computerMessage("تم جلب جرد البرامج والنوافذ المفتوحة.");
+  } catch(error) { computerMessage("تعذر جلب البرامج: " + String(error)); }
+});
+$("computer-show-log").addEventListener("click", async () => {
+  try {
+    const events = await invoke("list_activity_events", {limit:100});
+    const root = $("computer-results"); root.replaceChildren();
+    for (const event of events) {
+      const row = document.createElement("div"); row.className = "computer-file-row";
+      const label = document.createElement("span");
+      label.textContent = "[" + event.created_at + "] " + event.title + " — " + event.detail + " — " + event.status;
+      row.append(label); root.append(row);
+    }
+    computerMessage("سجل النشاط: " + events.length + " حدث.");
+  } catch(error) { computerMessage("تعذر قراءة سجل النشاط: " + String(error)); }
+});
+$("computer-refresh").addEventListener("click", refreshComputerOverview);
 
 initialize();

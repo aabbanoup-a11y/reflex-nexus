@@ -13,6 +13,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: abanoubai-windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows-installer:
     runs-on: windows-latest
@@ -61,17 +65,19 @@ jobs:
         run: |
           $target = 'desktop-app/binaries/models'
           New-Item -ItemType Directory -Force $target | Out-Null
-          $file = 'Qwen2.5-0.5B-Instruct-Q4_K_M.gguf'
-          $url = 'https://huggingface.co/second-state/Qwen2.5-0.5B-Instruct-GGUF/resolve/fe598d5622c0990fbe85cfab3d02550fb3e6682d/' + $file + '?download=true'
+          $file = 'Qwen3-0.6B-Q4_K_M.gguf'
+          $url = 'https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/060ae942940c11394cfb1a7313ddcb92c2c4db11/' + $file + '?download=true'
           Invoke-WebRequest -Uri $url -OutFile (Join-Path $target $file)
           $size = (Get-Item (Join-Path $target $file)).Length
-          if ($size -ne 397807936) { throw "Qwen model size mismatch: $size" }
-          Write-Host "PASS bundled Qwen2.5 0.5B model ($size bytes)"
+          if ($size -lt 390000000 -or $size -gt 410000000) { throw "Qwen3 model size outside expected range: $size" }
+          $sha = (Get-FileHash -Algorithm SHA256 (Join-Path $target $file)).Hash.ToLowerInvariant()
+          if ($sha -ne "dd4750858c52f1c040e9ff4f54ba9365e11e8e81021abffd9b9c02646cf334d7") { throw "Qwen3 SHA-256 mismatch: $sha" }
+          Write-Host "PASS bundled Unsloth Qwen3 0.6B model ($size bytes; SHA-256 verified)"
       - name: Smoke-test one local Qwen conversation
         shell: pwsh
         run: |
-          $model = 'desktop-app/binaries/models/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf'
-          $server = Start-Process -FilePath 'desktop-app/binaries/llama-server.exe' -ArgumentList @('--model',$model,'--host','127.0.0.1','--port','39281','--ctx-size','1024','--threads','2','--n-gpu-layers','0','--no-webui') -PassThru -WindowStyle Hidden
+          $model = 'desktop-app/binaries/models/Qwen3-0.6B-Q4_K_M.gguf'
+          $server = Start-Process -FilePath 'desktop-app/binaries/llama-server.exe' -ArgumentList @('--model',$model,'--host','127.0.0.1','--port','39281','--ctx-size','1024','--threads','2','--n-gpu-layers','0','--jinja','--no-webui') -PassThru -WindowStyle Hidden
           try {
             $ready = $false
             for ($i=0; $i -lt 180; $i++) {
@@ -80,11 +86,11 @@ jobs:
               if ($server.HasExited) { throw 'Qwen llama-server exited before becoming ready' }
             }
             if (-not $ready) { throw 'Qwen local model did not become ready within 180 seconds' }
-            $payload = @{ model='local-model'; messages=@(@{role='system';content='Reply briefly in the same language as the user.'},@{role='user';content='اكتب كلمة جاهز فقط.'}); temperature=0; max_tokens=32 } | ConvertTo-Json -Depth 6
+            $payload = @{ model='local-model'; messages=@(@{role='system';content='Reply briefly in the same language as the user.'},@{role='user';content='/no_think اكتب كلمة جاهز فقط.'}); temperature=0.7; top_p=0.8; max_tokens=128 } | ConvertTo-Json -Depth 6
             $reply = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:39281/v1/chat/completions' -ContentType 'application/json' -Body $payload -TimeoutSec 180
             $answer = $reply.choices[0].message.content
             if ([string]::IsNullOrWhiteSpace($answer)) { throw 'Qwen returned an empty response' }
-            Write-Host "PASS local Qwen inference: $answer"
+            Write-Host "PASS local Unsloth Qwen3 inference: $answer"
           } finally {
             if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force }
           }
@@ -119,23 +125,21 @@ jobs:
         run: cargo test
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
-      - name: Build Windows MSI and NSIS installer
+      - name: Build compact Windows NSIS installer
         working-directory: desktop-app
-        run: cargo tauri build --bundles msi,nsis
+        run: cargo tauri build --bundles nsis
       - name: Publish tagged Windows release
         if: startsWith(github.ref, 'refs/tags/desktop-v')
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           files: |
-            desktop-app/target/release/bundle/msi/*.msi
             desktop-app/target/release/bundle/nsis/*.exe
       - name: Upload Windows installers
         uses: actions/upload-artifact@v4
         with:
           name: abanoubai-windows-local-chat
           path: |
-            desktop-app/target/release/bundle/msi/*.msi
             desktop-app/target/release/bundle/nsis/*.exe
           if-no-files-found: error
           retention-days: 14
