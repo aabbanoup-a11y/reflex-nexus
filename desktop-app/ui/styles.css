@@ -122,3 +122,7 @@ footer{display:flex;justify-content:space-between;gap:10px;color:#827c70;font-si
 #computer-page .agent-panel{margin-bottom:12px}
 @media(max-width:760px){.app{padding:0 10px 8px}.topbar{min-height:58px}.top-actions .status{display:none}.app-sidebar{top:6px;bottom:6px}.sidebar-backdrop{inset:58px 0 0}.workspace{padding-top:6px}}
 @media(max-width:560px){.workspace{flex-direction:row}.page-stage{min-height:0}.chat-column{min-height:0}.brand strong{font-size:14px}.topbar-start{gap:7px}}
+
+.history-row.pinned{border-color:#6a5127;background:#19150e}
+.history-row.pinned .history-open{color:var(--gold)}
+.history-actions button.pin-button{font-size:14px;color:var(--gold);min-width:22px}
