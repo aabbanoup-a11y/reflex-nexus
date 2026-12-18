@@ -71,3 +71,33 @@ Implement the conversation pin/favorite marker first, because it is a user-reque
 
 ## Source freshness and evidence limits
 Sources checked on 2026-12-18. Microsoft Learn and Tauri official documentation are primary sources; llama.cpp upstream README is the project's official technical reference. WinApp CLI is treated as a candidate for evaluation, not a production-ready bundled dependency. No claims are made about benchmarks or target-device performance.
+
+
+## Implementation phase — 2026-12-18
+
+### Change delivered to a review branch
+- Selected the highest-priority small product gap: conversation pin/favorite marker.
+- Branch: `feat/conversation-pinning-20261218`
+- Code commits:
+  - Rust persistence, migration, import/export compatibility, command and regression tests: `c3c9e64aae56d07f78a3a24a262d9f2e434facde`
+  - Sidebar pin toggle and pinned-first ordering: `52d97e5be8987b9ad531fbb830204cf7b4fb9f0b`
+  - Pinned visual state styling: `e94881465b7e30498c645b0ba6a37e84c6681bac`
+- Files changed:
+  - `desktop-app/src/main.rs`
+  - `desktop-app/ui/app.js`
+  - `desktop-app/ui/styles.css`
+
+### Implemented behavior
+- Added a SQLite `pinned` column through an idempotent migration with default false, preserving existing conversation rows.
+- Added `set_conversation_pinned` Tauri command with conversation-ID validation and registered it in the invoke handler.
+- Added pinned state to conversation list results; pinned chats sort before unpinned chats within the active/archived view.
+- Added star toggle in the sidebar with accessible label/pressed state and visual treatment.
+- Included pin state in conversation export/import. `#[serde(default)]` preserves compatibility with older version-1 backups that lack the field.
+- Added Rust regression tests for idempotent migration, existing-row default, persistence, and legacy-backup compatibility.
+
+### Validation status
+- Static read-back confirms the changed Rust/UI/CSS content and command wiring.
+- GitHub Actions lookup for the implementation commit's `push` event returned no runs. No Rust test, frontend test, or Windows build has yet been reported for this branch.
+- Therefore this change is **implemented in the branch but not yet tested by CI**. Do not describe it as completed or ready to install until CI passes.
+- Next: open a draft PR against `feat/local-computer-agent-20261213` (the head branch underlying PR #54) to trigger PR validation, then inspect every job and fix any failure.
+- No merge, release, or change to `main` was performed.
