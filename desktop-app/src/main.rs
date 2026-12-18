@@ -77,6 +77,8 @@ impl Default for ChatSettings {
 struct ConversationBackupItem {
     id: String,
     title: String,
+    #[serde(default)]
+    pinned: bool,
     messages: Vec<ConversationBackupMessage>,
 }
 #[derive(Serialize, Deserialize)]
@@ -101,6 +103,7 @@ struct ConversationInfo {
     updated_at: String,
     message_count: i64,
     archived: bool,
+    pinned: bool,
 }
 
 #[derive(Serialize)]
@@ -213,6 +216,18 @@ fn ensure_conversation_archive_column(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+fn ensure_conversation_pinned_column(conn: &Connection) -> Result<(), String> {
+    let has_column: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('conversations') WHERE name='pinned'",
+        [], |row| row.get(0)
+    ).map_err(|e| e.to_string())?;
+    if has_column == 0 {
+        conn.execute("ALTER TABLE conversations ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0", [])
+            .map_err(|e| format!("تعذر تحديث قاعدة المحادثات لتمييز المحادثات: {e}"))?;
+    }
+    Ok(())
+}
+
 fn db(app: &AppHandle) -> Result<Connection, String> {
     let (base, _) = app_dirs(app)?;
     let conn = Connection::open(base.join("abanoubai-local.sqlite3")).map_err(|e| e.to_string())?;
@@ -280,6 +295,7 @@ fn db(app: &AppHandle) -> Result<Connection, String> {
          CREATE VIRTUAL TABLE IF NOT EXISTS memory_search USING fts5(content, tokenize='unicode61');"
     ).map_err(|e| e.to_string())?;
     ensure_conversation_archive_column(&conn)?;
+    ensure_conversation_pinned_column(&conn)?;
     Ok(conn)
 }
 
@@ -594,15 +610,15 @@ fn save_chat_settings(app: AppHandle, settings: ChatSettings) -> Result<(), Stri
 #[tauri::command]
 fn export_conversations(app: AppHandle) -> Result<String, String> {
     let conn = db(&app)?;
-    let mut stmt = conn.prepare("SELECT id,title FROM conversations ORDER BY created_at,id").map_err(|e| e.to_string())?;
-    let rows = stmt.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(|e| e.to_string())?;
+    let mut stmt = conn.prepare("SELECT id,title,pinned FROM conversations ORDER BY created_at,id").map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?))).map_err(|e| e.to_string())?;
     let mut conversations = Vec::new();
     for row in rows {
-        let (id,title)=row.map_err(|e| e.to_string())?;
+        let (id,title,pinned)=row.map_err(|e| e.to_string())?;
         let mut messages_stmt=conn.prepare("SELECT role,content FROM messages WHERE conversation_id=?1 ORDER BY id").map_err(|e| e.to_string())?;
         let messages=messages_stmt.query_map([&id],|r|Ok(ConversationBackupMessage{role:r.get(0)?,content:r.get(1)?})).map_err(|e|e.to_string())?
             .collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
-        conversations.push(ConversationBackupItem{id,title,messages});
+        conversations.push(ConversationBackupItem{id,title,pinned,messages});
     }
     serde_json::to_string_pretty(&ConversationBackup{format:"abanoubai-conversation-backup".into(),version:1,conversations}).map_err(|e|e.to_string())
 }
@@ -623,7 +639,7 @@ fn import_conversations(app: AppHandle, backup_json: String) -> Result<usize, St
     let tx=conn.transaction().map_err(|e|e.to_string())?;
     for conv in &backup.conversations {
         let safe_id=format!("import-{}",conv.id.chars().filter(|c|c.is_ascii_alphanumeric()||*c=='-'||*c=='_').take(60).collect::<String>());
-        tx.execute("INSERT OR IGNORE INTO conversations(id,title) VALUES(?1,?2)",params![safe_id,conv.title]).map_err(|e|e.to_string())?;
+        tx.execute("INSERT OR IGNORE INTO conversations(id,title,pinned) VALUES(?1,?2,?3)",params![safe_id,conv.title,conv.pinned]).map_err(|e|e.to_string())?;
         let mut exists_stmt=tx.prepare("SELECT COUNT(*) FROM messages WHERE conversation_id=?1").map_err(|e|e.to_string())?;
         let count:i64=exists_stmt.query_row([&safe_id],|r|r.get(0)).map_err(|e|e.to_string())?;
         drop(exists_stmt);
@@ -641,11 +657,11 @@ fn import_conversations(app: AppHandle, backup_json: String) -> Result<usize, St
 fn list_conversations(app: AppHandle) -> Result<Vec<ConversationInfo>, String> {
     let conn = db(&app)?;
     let mut stmt = conn.prepare(
-        "SELECT c.id,c.title,c.updated_at,(SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id), (c.archived_at IS NOT NULL) \
-         FROM conversations c ORDER BY (c.archived_at IS NOT NULL),c.updated_at DESC,c.created_at DESC"
+        "SELECT c.id,c.title,c.updated_at,(SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id), (c.archived_at IS NOT NULL), c.pinned \
+         FROM conversations c ORDER BY (c.archived_at IS NOT NULL),c.pinned DESC,c.updated_at DESC,c.created_at DESC"
     ).map_err(|e| e.to_string())?;
     let rows = stmt.query_map([], |r| Ok(ConversationInfo {
-        id: r.get(0)?, title: r.get(1)?, updated_at: r.get(2)?, message_count: r.get(3)?, archived: r.get(4)?
+        id: r.get(0)?, title: r.get(1)?, updated_at: r.get(2)?, message_count: r.get(3)?, archived: r.get(4)?, pinned: r.get(5)?
     })).map_err(|e| e.to_string())?;
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
@@ -695,6 +711,16 @@ fn set_conversation_archived(app: AppHandle, id: String, archived: bool) -> Resu
         conn.execute("UPDATE conversations SET archived_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?1", [&id])
     }.map_err(|e| e.to_string())?;
     if changed == 0 { return Err("المحادثة غير موجودة.".into()); }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_conversation_pinned(app: AppHandle, id: String, pinned: bool) -> Result<(), String> {
+    if !valid_conversation_id(&id) { return Err("معرّف المحادثة غير صالح".into()); }
+    let conn = db(&app)?;
+    let changed = conn.execute("UPDATE conversations SET pinned=?1 WHERE id=?2", params![pinned,id])
+        .map_err(|e| e.to_string())?;
+    if changed == 0 { return Err("المحادثة غير موجودة".into()); }
     Ok(())
 }
 
@@ -2051,7 +2077,7 @@ fn main() {
             Ok(())
         })
         .manage(RuntimeState::default())
-        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,get_chat_settings,save_chat_settings,export_conversations,import_conversations,list_conversations,create_conversation,rename_conversation,delete_conversation,set_conversation_archived,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file,search_computer_files,copy_computer_file,move_computer_file,rename_computer_file,get_system_resources,open_computer_app,close_computer_app,create_agent_task,list_agent_tasks,update_agent_step,set_agent_task_summary,resume_agent_task,plan_agent_task,run_agent_task])
+        .invoke_handler(tauri::generate_handler![list_models,download_model,load_local_messages,get_chat_settings,save_chat_settings,export_conversations,import_conversations,list_conversations,create_conversation,rename_conversation,delete_conversation,set_conversation_archived,set_conversation_pinned,load_conversation_messages,chat_local,extract_attachment,synthesize_speech,download_voice_model,transcribe_audio,save_memory,list_memories,update_memory,delete_memory,export_memories,import_memories,list_activity_events,list_scheduled_tasks,create_scheduled_task,update_scheduled_task,delete_scheduled_task,list_pending_task_notifications,acknowledge_task_notification,save_feedback,get_local_status,stop_local_model,check_updates,get_computer_overview,choose_computer_folder,revoke_computer_folder,list_computer_files,read_computer_text_file,search_computer_files,copy_computer_file,move_computer_file,rename_computer_file,get_system_resources,open_computer_app,close_computer_app,create_agent_task,list_agent_tasks,update_agent_step,set_agent_task_summary,resume_agent_task,plan_agent_task,run_agent_task])
         .build(tauri::generate_context!())
         .expect("error while building AbanoubAI Desktop")
         .run(|app_handle, event| {
@@ -2111,6 +2137,41 @@ mod conversation_archive_migration_tests {
         ).unwrap();
         assert_eq!(title, "محادثة قديمة");
         assert_eq!(column_count, 1);
+    }
+}
+
+#[cfg(test)]
+mod conversation_pinning_migration_tests {
+    use super::{ensure_conversation_pinned_column, ConversationBackup};
+    use rusqlite::Connection;
+
+    #[test]
+    fn pin_migration_is_idempotent_and_defaults_existing_chats_to_unpinned() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE conversations(id TEXT PRIMARY KEY,title TEXT NOT NULL);
+             INSERT INTO conversations(id,title) VALUES('chat-existing','محادثة قديمة');"
+        ).unwrap();
+
+        ensure_conversation_pinned_column(&conn).unwrap();
+        ensure_conversation_pinned_column(&conn).unwrap();
+
+        let pinned: bool = conn.query_row(
+            "SELECT pinned FROM conversations WHERE id='chat-existing'", [], |row| row.get(0)
+        ).unwrap();
+        assert!(!pinned);
+        conn.execute("UPDATE conversations SET pinned=1 WHERE id='chat-existing'", []).unwrap();
+        let persisted: bool = conn.query_row(
+            "SELECT pinned FROM conversations WHERE id='chat-existing'", [], |row| row.get(0)
+        ).unwrap();
+        assert!(persisted);
+    }
+
+    #[test]
+    fn old_backups_default_pinned_to_false() {
+        let old_backup = r#"{"format":"abanoubai-conversation-backup","version":1,"conversations":[{"id":"chat-old","title":"قديم","messages":[]}]}"#;
+        let parsed: ConversationBackup = serde_json::from_str(old_backup).unwrap();
+        assert!(!parsed.conversations[0].pinned);
     }
 }
 

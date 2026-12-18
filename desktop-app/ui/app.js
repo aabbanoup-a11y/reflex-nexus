@@ -94,7 +94,9 @@ function renderHistory() {
   const query = $("history-search").value.trim().toLocaleLowerCase();
   const list = $("history-list");
   list.replaceChildren();
-  const filtered = conversations.filter((item) => Boolean(item.archived) === showArchivedConversations && item.title.toLocaleLowerCase().includes(query));
+  const filtered = conversations
+    .filter((item) => Boolean(item.archived) === showArchivedConversations && item.title.toLocaleLowerCase().includes(query))
+    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
   if (!filtered.length) {
     const empty = document.createElement("p");
     empty.className = "history-empty";
@@ -104,7 +106,7 @@ function renderHistory() {
   }
   for (const conversation of filtered) {
     const row = document.createElement("div");
-    row.className = "history-row" + (conversation.id === activeConversationId ? " active" : "");
+    row.className = "history-row" + (conversation.id === activeConversationId ? " active" : "") + (conversation.pinned ? " pinned" : "");
     const open = document.createElement("button");
     open.type = "button";
     open.className = "history-open";
@@ -113,6 +115,19 @@ function renderHistory() {
     open.addEventListener("click", () => openConversation(conversation.id));
     const menu = document.createElement("div");
     menu.className = "history-actions";
+    const pin = document.createElement("button");
+    pin.type = "button";
+    pin.className = "pin-button";
+    pin.textContent = conversation.pinned ? "★" : "☆";
+    pin.title = conversation.pinned ? "إزالة التمييز من المحادثة" : "تمييز المحادثة";
+    pin.setAttribute("aria-label", pin.title);
+    pin.setAttribute("aria-pressed", String(Boolean(conversation.pinned)));
+    pin.addEventListener("click", async () => {
+      try {
+        await invoke("set_conversation_pinned", { id: conversation.id, pinned: !conversation.pinned });
+        await refreshHistory();
+      } catch (error) { $("notice").textContent = "تعذر تمييز المحادثة: " + String(error); }
+    });
     const archive = document.createElement("button");
     archive.type = "button";
     archive.textContent = conversation.archived ? "استعادة" : "أرشفة";
@@ -154,7 +169,7 @@ function renderHistory() {
         }
       } catch (error) { $("notice").textContent = "تعذر حذف المحادثة: " + String(error); }
     });
-    menu.append(archive, rename, remove);
+    menu.append(pin, archive, rename, remove);
     row.append(open, menu);
     list.append(row);
   }
