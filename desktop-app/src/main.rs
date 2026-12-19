@@ -2184,7 +2184,7 @@ mod conversation_pinning_migration_tests {
         };
 
         let exported = serde_json::to_string(&backup).unwrap();
-        assert!(exported.contains("\\\"pinned\\\":true"));
+        assert!(exported.contains("\"pinned\":true"));
 
         let restored: ConversationBackup = serde_json::from_str(&exported).unwrap();
         assert!(restored.conversations[0].pinned);
