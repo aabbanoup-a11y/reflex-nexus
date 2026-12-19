@@ -101,3 +101,37 @@ Sources checked on 2026-12-18. Microsoft Learn and Tauri official documentation 
 - Therefore this change is **implemented in the branch but not yet tested by CI**. Do not describe it as completed or ready to install until CI passes.
 - Next: open a draft PR against `feat/local-computer-agent-20261213` (the head branch underlying PR #54) to trigger PR validation, then inspect every job and fix any failure.
 - No merge, release, or change to `main` was performed.
+
+
+## Research and planning phase — 2026-12-19
+
+### Verified baseline
+- Repository default branch: `main`; no changes were made to it.
+- PR #54 remains open/Draft, head `93000f88a61900f9e5c7e28779cfa0c62a25de98`. Workflow `49611276548` / Windows job `152780957287` completed successfully: llama-server build, pinned Qwen model staging, one local inference smoke test, frontend build, 8 Rust tests, NSIS installer, artifact upload. Release publishing was skipped.
+- Temporary artifact `abanoubai-windows-local-chat`: 393,556,487 bytes; SHA-256 `5f2908094968671e461adc8c397902e755466adea33642da2c0b474765c96eba`; expires 2026-12-29. No permanent GitHub Release and no clean install/device acceptance evidence.
+- PR #55 (conversation pinning) is open/Draft, head `ec827403c814e190eba95d07462b3512c0754d39`; CI has not yet been verified for that head. Its code already implements the pin feature, so do not duplicate it.
+
+### Research — sources checked 2026-12-19
+1. Qwen official GGUF card: https://huggingface.co/Qwen/Qwen3-0.6B-GGUF — Qwen3 0.6B, Apache-2.0, multilingual claims and 32K context. Upstream ggml-org model card lists Q4_0 around 429 MB and Q8_0 around 805 MB: https://huggingface.co/ggml-org/Qwen3-0.6B-GGUF. These are different quantizations from the current Unsloth Q4_K_M asset (~397 MB); no model swap recommended without Arabic benchmark evidence.
+2. llama.cpp releases: https://github.com/ggml-org/llama.cpp/releases — b13418 dated 2026-12-17, with Windows x64 CPU assets listed. Visible notes focus on CUDA/RDNA3, so likely limited direct value to the i5 CPU laptop. Keep current pinned runtime until a tested CPU-relevant change is identified. Server options/memory mapping: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md.
+3. Microsoft UI Automation official overview/client/control patterns: https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-uiautomationoverview ; https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-clientsoverview ; https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-controlpatternsoverview. Native Windows API, no extra license cost or cloud dependency; coverage varies by app/provider and needs tests on target Windows. Safer candidate than model-generated arbitrary shell commands, but not yet implemented.
+4. Tauri updater signing docs: https://v2.tauri.app/plugin/updater/ — update artifacts require signatures; private signing key must remain secret. Signed updates/rollback are not proven in the current Windows build.
+
+### Best single handoff to implementation task
+Harden idempotent recovery of Windows agent file operations (copy/move/rename). Stable step identity, pre/post-state checks, explicit conflict state, and protection against replay after interruption. Acceptance: simulate app interruption after the filesystem operation but before the SQLite completion write, resume twice, and verify there is no duplicate copy, second move, or silent overwrite; conflicts must stop safely; Rust tests and Windows CI must pass. Likely component: `desktop-app/src/main.rs`, `agent_task_steps`, `run_agent_task`, and typed file tools. No new Plugin dependency.
+
+### Blocker handoff
+- No clean offline install or performance/RAM measurement on HP EliteBook 840 G1.
+- PR #55 needs CI validation before the pin feature is called tested.
+- File-operation idempotency remains the main reliability risk for resumable tasks.
+- UI Automation needs a harmless test-app compatibility proof before product integration.
+- Signed updater needs an approved key-management/release process; no user secret or Plugin is required now.
+
+### State labels
+- Proposed: idempotent task recovery; later UI Automation; HP performance profiling.
+- Implemented in review branches: one-Qwen local Windows chat and bounded agent on PR #54; conversation pinning on PR #55.
+- Tested: PR #54 Windows CI, including 8 Rust tests and one Qwen smoke test.
+- Complete: PR #54 CI workflow and temporary artifact creation only; product acceptance is not complete.
+- Downloadable: temporary GitHub Actions artifact through 2026-12-29; no permanent Release.
+- This research run changed documentation only; no application code or tests were run. No merge, release, or main-branch write.
+- User action needed: none currently.
