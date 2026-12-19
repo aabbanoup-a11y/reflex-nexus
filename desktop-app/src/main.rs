@@ -2168,6 +2168,31 @@ mod conversation_pinning_migration_tests {
     }
 
     #[test]
+    fn pinned_state_survives_backup_export_and_import_round_trip() {
+        let backup = ConversationBackup {
+            format: "abanoubai-conversation-backup".into(),
+            version: 1,
+            conversations: vec![super::ConversationBackupItem {
+                id: "chat-pinned".into(),
+                title: "محادثة مميزة".into(),
+                pinned: true,
+                messages: vec![super::ConversationBackupMessage {
+                    role: "user".into(),
+                    content: "اختبار".into(),
+                }],
+            }],
+        };
+
+        let exported = serde_json::to_string(&backup).unwrap();
+        assert!(exported.contains("\"pinned\":true"));
+
+        let restored: ConversationBackup = serde_json::from_str(&exported).unwrap();
+        assert!(restored.conversations[0].pinned);
+        assert_eq!(restored.conversations[0].id, "chat-pinned");
+        assert_eq!(restored.conversations[0].messages[0].content, "اختبار");
+    }
+
+    #[test]
     fn old_backups_default_pinned_to_false() {
         let old_backup = r#"{"format":"abanoubai-conversation-backup","version":1,"conversations":[{"id":"chat-old","title":"قديم","messages":[]}]}"#;
         let parsed: ConversationBackup = serde_json::from_str(old_backup).unwrap();
