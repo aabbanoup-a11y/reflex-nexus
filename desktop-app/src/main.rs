@@ -2128,7 +2128,7 @@ fn main() {
 
 #[cfg(test)]
 mod agent_planning_tests {
-    use super::{parse_agent_plan, valid_agent_tool};
+    use super::{is_non_idempotent_file_tool, needs_file_recovery_review, parse_agent_plan, valid_agent_tool};
 
     #[test]
     fn accepts_only_allowlisted_windows_tools() {
