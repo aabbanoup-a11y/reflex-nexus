@@ -275,3 +275,35 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 
 ### ما أحتاجه من المستخدم
 - لا شيء حاليًا.
+
+
+## 2026-12-20 — تصحيح تحقق PR #57 على أحدث commit
+
+### تحقق GitHub بعد آخر تحديث للسجل
+- تمت مراجعة المرجع الرئيسي في Library بتاريخ تعديل 2026-12-19، وسجل اليوم الحالي على فرع PR #57، ثم إعادة قراءة كود `desktop-app/src/main.rs` والـ diff.
+- PR #57 ما زال مفتوحًا Draft وغير مدمج: https://github.com/aabbanoup-a11y/reflex-nexus/pull/57
+- الفرع: `fix/agent-file-recovery-guard-20261220`; أحدث head وقت الفحص: `3e420a44354002c9543229ec0354b5d8bc16e0be`.
+- تم العثور على Windows workflow run **50592996832** على نفس head SHA، واكتمل `success`. الخطوات المؤكدة: Build llama-server، stage runtime، bundle Qwen، Qwen conversation smoke test، frontend build، Rust unit tests، NSIS installer، artifact upload. خطوة Publish tagged Windows release كانت **skipped**.
+- Artifact الناتج: **17353556340**, الحجم **393,558,552 bytes**, SHA-256 `f13f1ec26e52a9579b906a69801757e5eff18dfad9190f04c092f4469fdeccd4`, ينتهي **2027-01-03T07:18:02Z**. الرابط: https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50592996832/artifacts/17353556340. هذا Actions artifact مؤقت وليس GitHub Release.
+- run 50579726118/artifact 17348210556 أقدم، ولا ينبغي وصفه بأنه الأحدث بعد ظهور run 50592996832.
+- لم يتم إثبات clean install أو offline runtime على HP EliteBook 840 G1.
+
+### مراجعة التنفيذ الحالي — نتيجة دقيقة
+- PR #57 يضيف حارسًا يمنع إعادة تشغيل copy/move/rename عندما تكون الخطوة السابقة بقيت `running` أو تحمل `RECOVERY_BLOCKED:`; هذا يحوّل النتيجة إلى `failed/paused` ويعرض تقريرًا.
+- لا توجد بعد أعمدة durable intent أو source/destination fingerprint في جدول `agent_task_steps`. لا توجد عملية SHA-256 للتحقق من أن الوجهة هي أثر العملية السابقة.
+- أدوات copy/move/rename ما زالت تنفذ filesystem operation مباشرةً ثم تعتمد على تحديث SQLite اللاحق؛ بالتالي لا يزال الاسترداد التلقائي بالبصمة غير منفذ. الحارس الحالي **تخفيف أمان محافظ فقط**.
+- الاختبارات الجديدة تختبر تصنيف الأدوات وقرار إيقاف replay، ولا تمثل fault-injection لاختبار انقطاع فعلي بعد الأثر وقبل commit قاعدة البيانات.
+- تم فحص `update_agent_step` و`resume_agent_task`: فشل خطوة recovery يضع المهمة في `paused`، لكن مسار resume يعيد اختيار الخطوة الفاشلة؛ الحارس يوقفها مجددًا دون تنفيذ الأثر. هذا آمن لكنه يتطلب تدخلًا/إعادة تخطيط ولا يحل التعافي التلقائي.
+
+### القرار التالي
+- لا نضيف fingerprint recovery مباشرةً عبر تعديل واسع غير مختبر. الخطوة البرمجية التالية يجب أن تفصل طبقة عمليات الملفات عن `AppHandle`/قاعدة البيانات لتسمح باختبارات temp-dir، ثم تضيف intent durable وبصمة streaming SHA-256 وfault injection. لا يُعتبر وجود الوجهة وحده دليل نجاح، ولا يتم overwrite لأي وجهة موجودة.
+- يجب التعامل مع نسخ المجلدات بصورة منفصلة: manifest/baseline للأحجام والبصمات لكل ملف، وحدود للعمق وعدد العناصر، ورفض partial-copy غير المؤكد. لا نعلن دعم استعادة تلقائية للمجلدات قبل اختبارات ذلك.
+- لم يتم إجراء commit جديد في هذا التشغيل؛ لم تُنفذ تغييرات كود جديدة لأن البنية الحالية لا توفر بعد طبقة قابلة للاختبار، والتنفيذ المتسرع قد يؤدي إلى overwrite أو اعتبار أثر جزئي نجاحًا.
+
+### الحالة
+- **منفذ:** حارس منع replay غير المؤكد في PR #57.
+- **مختبر:** Windows CI على أحدث head `3e420a44354002c9543229ec0354b5d8bc16e0be` نجح؛ يشمل Rust tests وبناء المثبت واختبار Qwen smoke.
+- **غير منفذ:** intent + fingerprint recovery؛ fault-injection integration tests؛ clean install/offline على جهاز المستخدم.
+- **غير مكتمل:** المنتج ككل؛ لا يوجد Release رسمي.
+- **متاح للتنزيل:** Actions artifact 17353556340 حتى 2027-01-03T07:18:02Z.
+- لا main write، لا merge، لا Release، ولا تغييرات إنتاج.
