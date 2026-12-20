@@ -216,3 +216,62 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 
 ### ما أحتاجه من المستخدم
 - لا شيء حاليًا؛ المطلوب من المستخدم تجربة مثبت Windows عنده لاحقًا وإبلاغنا بنتيجة التثبيت والتشغيل، لأن هذا الاختبار لا يمكن استبداله بنتائج CI.
+
+
+## 2026-12-20 — تحديث البحث والتحقق بعد تشغيل CI
+
+### GitHub الحالي بعد إعادة الفحص
+- PR #54: مفتوح Draft وغير مدمج؛ head الحالي `f12dfaaef16237a459079381713d7c154b4b6b04`. Windows workflow run [50564309350](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50564309350) نجح بالكامل: بناء llama-server، تجهيز Qwen، smoke test محلي، بناء الواجهة، Rust tests، NSIS، ورفع artifact. خطوة نشر Release كانت skipped.
+- PR #55 و#56 و#57: كلها مفتوحة Draft وغير مدمجة. PR #57 هو `fix/agent-file-recovery-guard-20261220`، head `23409b23c64959cc9cba7f36c629407ec80e3203`.
+- تصحيح مهم لسجل 04:14: workflow run [50579726118](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50579726118) على PR #57 اكتمل الآن بنجاح. جميع الخطوات 1–17 نجحت، بما فيها `Run desktop Rust unit tests` و`Build compact Windows NSIS installer` و`Upload Windows installers`; Release step skipped. فرع PR #57 ما زال يستخدم checkout@v4 وsetup-node@v4 في workflow الموروث، رغم أن فرع PR #54 الأحدث يستخدم checkout@v6 وsetup-node@v7؛ ينبغي توحيدهما عند إعادة ترتيب سلسلة PRs، لا إنشاء تغيير مكرر الآن.
+- Artifact أحدث زمنيًا: [run 50579726118 / artifact 17348210556](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50579726118/artifacts/17348210556)، الحجم 393,578,224 bytes، SHA-256 `2229623e0a950c50ce81350e2a39f9f75035b741c5d751ec25f9e275c1e2d299`، انتهاء الصلاحية 2027-01-03 04:34:39 UTC. هذا Actions artifact وليس GitHub Release، ولم يُثبت تثبيته على جهاز HP.
+- Artifact السابق من PR #54 run 50564309350: artifact 17340399422، SHA-256 `4059dc309b721638890f705967d27707d57bfa36d11d306b88ef36ff796010c7`. لا تستخدمه باعتباره الأحدث بعد ظهور artifact PR #57.
+
+### نتائج البحث الجديدة / إعادة التقييم
+1. **النموذج المحلي:** الكود الحالي يثبت نموذجًا واحدًا فقط: Unsloth Qwen3 0.6B Q4_K_M، ملف يقارب 397 MB، Apache-2.0، revision ثابت وSHA-256 مثبت في `desktop-app/src/main.rs` والـ workflow. بطاقة Qwen الرسمية تؤكد أن Qwen3-0.6B-GGUF مرخص Apache-2.0؛ لا توجد بيانات أداء موثوقة على i5-4300U في المصادر التي فُحصت. التكلفة الترخيصية المعلنة صفر، لكن التنزيل/التوزيع يستهلك نحو 397 MB قبل runtime. لا يُقترح استبداله.
+   - المصدر: https://huggingface.co/Qwen/Qwen3-0.6B-GGUF (بطاقة النموذج، راجعت 2026-12-20).
+2. **llama.cpp:** صفحة الإصدارات تعرض b13504 بتاريخ 2026-12-19؛ سجل الإصدار الذي ظهر يتضمن إصلاح OpenCL وليس تحسين CPU واضحًا لهذا الجهاز. واجهة server الرسمية تدعم CPU quantized inference وSSE streaming وschema-constrained JSON وfunction calling، بينما المشروع بالفعل يبني llama-server ويستخدم streaming ويشغّل smoke test. لذلك لا توجد فجوة مثبتة تبرر ترقية runtime الآن.
+   - المصادر: https://github.com/ggml-org/llama.cpp/releases ؛ https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md (راجعت 2026-12-20).
+3. **SQLite:** الكود الحالي يفعّل WAL وsynchronous=FULL وbusy_timeout=5000؛ لا حاجة لإضافة WAL مرة أخرى. WAL يحسن تزامن القراءة والكتابة على قاعدة محلية، لكنه لا يجعل معاملة SQLite وأثر نظام الملفات معاملة واحدة؛ لذلك لا يحل فجوة استئناف copy/move/rename.
+   - المصدر: https://www.sqlite.org/wal.html (راجعت 2026-12-20).
+4. **سلامة وكيل Windows:** Tauri capabilities/permissions تسمح بتحديد الأوامر والنطاقات المسموحة وتقلل وصول الواجهة إلى النظام؛ هذا يدعم استمرار نهج typed allowlist وعدم تمرير shell حر إلى النموذج. Microsoft UI Automation يوفر Invoke/Value/Property patterns، لكن التوافق يختلف بين التطبيقات.
+   - المصادر: https://v2.tauri.app/security/permissions/ ؛ https://v2.tauri.app/reference/javascript/shell/ ؛ https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-controlpatternsoverview.
+5. **WinApp CLI:** الإصدار v0.8.0 ظاهر بتاريخ 2026-11-07، لكن المشروع يصف الأداة بأنها Public Preview/experimental. يدعم inspect/search/get-value/set-value/invoke عبر UIA، بينما بعض أوامر حقن الماوس/الكيبورد تتطلب سطح مكتب تفاعليًا غير مقفل. مناسب كأداة تقييم خارجية أو harness اختبارات، وليس اعتماد runtime أو حزمة داخلية الآن؛ سيزيد التعقيد والحجم ويضيف سطح اعتماد.
+   - المصادر: https://github.com/microsoft/WinAppCli/releases ؛ https://learn.microsoft.com/en-us/windows/apps/dev-tools/winapp-cli/ui-automation.
+6. **إثبات المنشأ:** GitHub يدعم التحقق من artifact attestations دون إنترنت بعد الحصول على ملف attestation والجذور الموثوقة. لا يظهر في workflow الحالي إعداد attestation؛ اقتراح مستقبلي منخفض الأولوية بعد استقرار سلسلة PRs، وليس شرطًا لتعطيل التسليم الحالي.
+   - المصدر: https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/verify-attestations-offline.
+
+### ترتيب الأولويات (الأثر / الجهد / المخاطر)
+| الأولوية | الفجوة أو التحسين | الأثر | الجهد | المخاطر | القرار |
+|---|---|---:|---:|---:|---|
+| 1 | استبدال حارس PR #57 المؤقت باسترداد idempotent يعتمد intent + بصمة SHA-256 وحالة تعارض | عالٍ | متوسط | متوسط | أفضل تسليم للمرحلة الثانية |
+| 2 | اختبار تثبيت نظيف وOffline وقياس startup/RAM على HP | عالٍ | متوسط | منخفض | قبول ميداني لازم؛ لا يمكن إثباته من CI |
+| 3 | توحيد workflow actions بين سلسلة PRs المتفرعة | متوسط | منخفض | منخفض | عند إعادة ترتيب/تحديث الفروع لتجنب تباين الإصدارات |
+| 4 | تقييم UI Automation على تطبيق اختبار غير ضار | متوسط | عالٍ | متوسط | prototype فقط بعد إغلاق استرداد الملفات |
+| 5 | Artifact attestations | متوسط | منخفض-متوسط | منخفض | تحسين سلسلة توريد لاحق، لا يغيّر التشغيل المحلي |
+
+### تسليم المرحلة الثانية — تحسين واحد فقط
+- **المهمة:** بناء بروتوكول استرداد idempotent لعمليات `copy_computer_file` و`move_computer_file` و`rename_computer_file` بدل الإيقاف الاحترازي الحالي.
+- **المكوّن المحتمل:** `desktop-app/src/main.rs`، مخطط `agent_task_steps`، وطبقة file tools.
+- **التصميم المطلوب:** كتابة intent durable قبل أثر الملفات؛ حفظ المصدر/الوجهة ونوع العملية وحجم المصدر وبصمة SHA-256؛ بعد restart، إذا طابقت الوجهة البصمة المتوقعة، سجّل الخطوة succeeded دون إعادة تنفيذ؛ إذا بقي المصدر والوجهة غير متعارضين، أعد المحاولة وفق سياسة محددة؛ إذا ظهرت وجهة مختلفة أو حالة ملتبسة، انتقل إلى recovery_blocked ولا تستبدل أي ملف. تجنب اعتبار وجود الوجهة وحده نجاحًا.
+- **معيار القبول:** اختبار fault-injection يوقف التنفيذ بعد نجاح filesystem operation وقبل تحديث SQLite؛ بعد إعادة فتح التطبيق ثم طلب resume مرتين، تنتهي الخطوة مرة واحدة دون نسخة مكررة أو overwrite أو فقدان مصدر. اختبارات إضافية: destination mismatch، source changed، move/rename source absent، legacy rows بلا intent، وفشل SHA/read. يجب أن تمر Rust tests وWindows CI.
+- **الاعتماديات:** لا Plugin ولا خدمة خارجية؛ sha2 موجود بالفعل في Cargo dependencies. راعِ أداء hashing للملفات الكبيرة واستخدم streaming hash بدل تحميل الملف كاملًا للذاكرة.
+- **المخاطر:** سباق بين التحقق والتنفيذ، symlink/path traversal، ملفات تتغير أثناء hashing، وعمليات move عبر volumes. أبقِ canonical path/root checks ورفض الحالات غير المؤكدة، ولا تضف shell حرًا.
+
+### العوائق المتوقعة للمرحلة الثالثة
+- لا يوجد اختبار clean install أو Offline على HP EliteBook 840 G1؛ لا يمكن استبداله بنتائج CI.
+- PR #57 يطبق حارسًا محافظًا فقط؛ لا يقدم استردادًا آليًا ببصمة.
+- تباين GitHub Actions بين PR #54 (v6/v7) وسلسلة PR #55–#57 (v4) يحتاج توحيدًا قبل دمج أي سلسلة.
+- لا يوجد قياس موثق لزمن startup أو tokens/sec أو peak RAM على i5-4300U.
+- Master Project Library يذكر Qwen2.5 0.5B في قسم القرار القديم بينما manifest الحالي يثبت Qwen3 0.6B؛ سجّل هذا كتعارض قرار/توثيق ولا تغيّر النموذج تلقائيًا.
+
+### الحالة النهائية
+- **مقترح:** استرداد idempotent بالبصمة؛ اختبار قبول ميداني؛ توحيد workflow branches؛ تقييم UIA؛ artifact attestations.
+- **منفذ:** حارس إيقاف replay غير المؤكد في PR #57؛ الكود موجود في فرع Draft.
+- **مختبر:** Windows CI run 50579726118 نجح بجميع خطواته، بما فيها Rust tests وNSIS وartifact upload؛ كذلك run 50564309350 على PR #54 نجح. لم نراجع عدد اختبارات Rust من logs التفصيلية في هذا التشغيل، لذلك لا نذكر رقمًا.
+- **مكتمل:** لا يوجد إصدار منتج مكتمل أو قبول ميداني؛ اكتمال CI لا يساوي اكتمال التطبيق.
+- **متاح للتنزيل:** Actions artifact 17348210556 مؤقت حتى 2027-01-03 04:34:39 UTC؛ لا يوجد Release دائم.
+- لم يُكتب إلى main، ولم يُدمج أي PR، ولم يُنشر Release أو production deployment.
+
+### ما أحتاجه من المستخدم
+- لا شيء حاليًا.
