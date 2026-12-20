@@ -171,3 +171,48 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 ### User input / integrations
 - No Plugin or additional permission is currently required for the above repository work.
 - No user action is needed now; do not ask for credentials or signing keys.
+
+
+## 2026-12-20 — مراجعة البناء، تحديث المهام، وحماية استئناف الملفات
+
+### المرجع والحالة
+- تمت قراءة نسخة Library من `AbanoubAI_Master_Project.md` (آخر تعديل ظاهر 2026-12-19) وسجل اليوم الموجود في فرع التطوير.
+- المستودع: `aabbanoup-a11y/reflex-nexus`; الفرع الحالي لهذا الإصلاح: `fix/agent-file-recovery-guard-20261220`.
+- PR #54 مفتوح Draft وغير مدمج، head `f12dfaaef16237a459079381713d7c154b4b6b04`.
+- PR #55 و#56 مفتوحان Draft وغير مدمجين. PR #56 head `f4509ef08e692f1c3cdfe3bd4b2ecbc8be46785f`.
+- PR #57 مفتوح Draft وغير مدمج، مبني على فرع PR #56. رابط: https://github.com/aabbanoup-a11y/reflex-nexus/pull/57.
+- commits في PR #57: `21bd9bfadd547a1266a483addd75cbfebe788d65`, `9128ccd281eccde5f6df963d24c79ab5848f863b`, `596424cd1ec80c23446b7ff404c2f6e52d334d23`. الملف الوحيد المعدل: `desktop-app/src/main.rs`.
+
+### ما نُفذ
+- أُضيف حارس استئناف لعمليات `copy_computer_file`, `move_computer_file`, `rename_computer_file`: إذا ظلت الخطوة بحالة `running` بعد إعادة فتح التطبيق، أو وُسمت سابقًا بنتيجة غير مؤكدة، يوقف الوكيل المهمة ويعرض تقريرًا بدل إعادة تنفيذ أثر ملفات قد يكون تم بالفعل.
+- أُضيفت تأكيدات unit test لتحديد عمليات الملفات غير idempotent، والتأكد من أن عمليات القراءة لا تتأثر بالحارس.
+- صُححت فواصل الأسطر في تقرير الاستئناف، وصُحح import الاختبارات بعد مراجعة read-back.
+- هذا **تخفيف أمان مؤقت** وليس استعادة تلقائية كاملة. ما زال يلزم تنفيذ intent + fingerprint للتحقق من أن الوجهة تطابق المصدر، مع اختبار انقطاع حقيقي.
+
+### الاختبارات
+- لم يظهر حتى لحظة هذا السجل workflow run مرتبط بآخر head `596424cd1ec80c23446b7ff404c2f6e52d334d23`; لذلك اختبارات Rust وWindows CI لهذا التغيير **بانتظار التشغيل**، ولا تُعد ناجحة بعد.
+- آخر Windows CI ناجح للبناء الزمني الأحدث هو run `50564309350` على PR #54 head `f12dfaa...`; الخطوات تضمنت llama-server، Qwen smoke test، frontend build، Rust tests، NSIS installer ورفع artifact. هذا لا يختبر PR #57.
+- أحدث Artifact زمنيًا: `17340399422`, الحجم `393,577,906` bytes، SHA-256 `4059dc309b721638890f705967d27707d57bfa36d11d306b88ef36ff796010c7`, ينتهي `2027-01-03T01:40:14Z`. الرابط: https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50564309350/artifacts/17340399422. ليس GitHub Release، ولم يثبت clean install أو التشغيل على HP.
+- Artifact PR #56 run `50488701076` أقدم زمنيًا (19 ديسمبر) رغم احتوائه تغييرات pinning؛ لا يُسمى أحدث بناء زمنيًا.
+
+### بحث اليوم
+- llama.cpp upstream releases: https://github.com/ggml-org/llama.cpp/releases — ظهر الإصدار b13504 بتاريخ 19 ديسمبر 2026؛ قائمة الإصدارات تعرض Windows x64 CPU كمنصة بناء. لم يظهر في نتائج الإصدار ما يثبت تحسنًا مباشرًا لجهاز i5-4300U؛ لا تغيير runtime مقترح دون benchmark.
+- Qwen2.5 0.5B GGUF model card: https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF — Apache-2.0، وQ4_K_M ظاهر بحجم يقارب 491 MB. هذه ليست نفس النسخة المضمنة في الكود الحالي.
+- SQLite transactional guarantees: https://www.sqlite.org/transactional.html — معاملات SQLite ذرية ومتينة عند crash، لكن ذلك لا يجعل معاملة SQLite والآثار الخارجية على نظام الملفات عملية ذرية واحدة؛ لذلك يلزم بروتوكول استرداد مستقل.
+- فُحص كود `desktop-app/src/main.rs` وتبين أن manifest الحالي يثبت Unsloth Qwen3 0.6B GGUF، بينما Master Project Library ما زال يذكر Qwen2.5 0.5B. هذا تعارض توثيقي/قرار نموذج لم يُحسم؛ لم يتم تبديل النموذج أو تعديل manifest تلقائيًا.
+
+### المهام المجدولة
+- تم تحديث المهام الثلاث الموجودة بالفعل (ولم تُنشأ نسخ مكررة): بحث وتخطيط AbanoubAI، تنفيذ تطوير AbanoubAI، حل عوائق AbanoubAI.
+- جميعها أكدت نجاح التحديث وبقيت نشطة على مواعيد القاهرة 08:00 و14:00 و20:00.
+- تم طلب تشغيل فوري للثلاثة؛ بدأت جميعها inline في هذه المحادثة. هذا لا يعني أنها ستعمل بين الجلسات خارج مواعيدها.
+- التعليمات الجديدة تسمح بالبحث والإصلاحات والاختبارات والـ commits وDraft PR دون انتظار موافقة روتينية؛ لا تسمح بالكتابة إلى main أو الدمج أو نشر Release أو تعديل الإنتاج أو الإنفاق المدفوع.
+
+### ما لم يُختبر / العوائق
+- PR #57 CI: بانتظار ظهور workflow run.
+- clean install وoffline runtime على HP EliteBook 840 G1: غير مختبرين.
+- استعادة تلقائية بــ fingerprint لعمليات الملفات: غير منفذة.
+- تضارب تسمية/اختيار Qwen2.5 0.5B في Master مقابل Qwen3 0.6B في manifest: يحتاج حسمًا موثقًا، ولم يجرِ تغيير النموذج.
+- لا حاجة إلى Plugin إضافي أو ربط جهاز المستخدم حاليًا.
+
+### ما أحتاجه من المستخدم
+- لا شيء حاليًا؛ المطلوب من المستخدم تجربة مثبت Windows عنده لاحقًا وإبلاغنا بنتيجة التثبيت والتشغيل، لأن هذا الاختبار لا يمكن استبداله بنتائج CI.
