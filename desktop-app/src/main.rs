@@ -1802,6 +1802,15 @@ struct AgentStepInput { title: String, tool: String, input: serde_json::Value }
 #[derive(Deserialize)]
 struct AgentTaskInput { goal: String, steps: Vec<AgentStepInput> }
 
+fn is_non_idempotent_file_tool(tool: &str) -> bool {
+    matches!(tool, "copy_computer_file" | "move_computer_file" | "rename_computer_file")
+}
+
+fn needs_file_recovery_review(status: &str, tool: &str, error: &str) -> bool {
+    (status == "running" && is_non_idempotent_file_tool(tool))
+        || error.starts_with("RECOVERY_BLOCKED:")
+}
+
 fn valid_agent_tool(tool: &str) -> bool {
     matches!(tool, "search_computer_files" | "list_computer_files" | "read_computer_text_file" |
         "copy_computer_file" | "move_computer_file" | "rename_computer_file" |
@@ -2014,6 +2023,36 @@ async fn run_agent_task(app: AppHandle, task_id: String) -> Result<AgentTask,Str
     let total_steps=initial.steps.len();
     let pending=initial.steps.into_iter().filter(|s|!matches!(s.status.as_str(),"succeeded"|"skipped")).collect::<Vec<_>>();
     for step in pending {
+        if needs_file_recovery_review(&step.status, &step.tool, &step.error) {
+            let reason = if step.status == "running" {
+                "توقفت العملية أثناء تنفيذ سابق، ولا يمكن إثبات هل اكتمل أثرها أم لا."
+            } else {
+                "هذه الخطوة متوقفة بالفعل بانتظار مراجعة نتيجة العملية السابقة."
+            };
+            if step.status == "running" {
+                update_agent_step(
+                    app.clone(),
+                    task_id.clone(),
+                    step.step_index,
+                    "failed".into(),
+                    None,
+                    Some(format!("RECOVERY_BLOCKED: {reason}")),
+                )?;
+            }
+            let report = format!(
+                "توقفت المهمة بأمان عند الخطوة {} من {}.\\nالخطوة: {}\\nالأداة: {}\\nالسبب: {}\\nلم أُعِد تنفيذ عملية الملفات تلقائيًا حتى لا أكرر نسخًا أو نقلًا أو إعادة تسمية قد تكون نُفذت بالفعل. افحص المصدر والوجهة ثم أعد التخطيط أو عالج الخطوة يدويًا.",
+                step.step_index + 1,
+                total_steps,
+                step.title,
+                step.tool,
+                reason
+            );
+            set_agent_task_summary(app.clone(), task_id.clone(), report)?;
+            return list_agent_tasks(app.clone())?
+                .into_iter()
+                .find(|t| t.id == task_id)
+                .ok_or_else(|| "تعذر تحميل حالة المهمة بعد إيقاف الاستئناف الآمن.".into());
+        }
         let mut succeeded=false;
         let mut last_error=String::new();
         for _ in 0..3 {
@@ -2098,6 +2137,13 @@ mod agent_planning_tests {
         assert!(valid_agent_tool("close_computer_app"));
         assert!(!valid_agent_tool("run_powershell"));
         assert!(!valid_agent_tool("delete_computer_file"));
+        assert!(is_non_idempotent_file_tool("copy_computer_file"));
+        assert!(is_non_idempotent_file_tool("move_computer_file"));
+        assert!(is_non_idempotent_file_tool("rename_computer_file"));
+        assert!(!is_non_idempotent_file_tool("list_computer_files"));
+        assert!(needs_file_recovery_review("running", "move_computer_file", ""));
+        assert!(!needs_file_recovery_review("running", "list_computer_files", ""));
+        assert!(needs_file_recovery_review("failed", "copy_computer_file", "RECOVERY_BLOCKED: uncertain"));
     }
 
     #[test]
