@@ -307,3 +307,32 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 - **غير مكتمل:** المنتج ككل؛ لا يوجد Release رسمي.
 - **متاح للتنزيل:** Actions artifact 17353556340 حتى 2027-01-03T07:18:02Z.
 - لا main write، لا merge، لا Release، ولا تغييرات إنتاج.
+
+
+## 2026-12-20 — تحقق مستقل من تشغيل CI وسلامة الاستئناف
+
+### أدلة GitHub الجديدة
+- تم فحص PR #57: لا توجد مراجعات مسجلة أو review threads؛ لا يوجد ما يثبت قبولًا بشريًا للـ PR.
+- الفرع: `fix/agent-file-recovery-guard-20261220`، head الموثق `3e420a44354002c9543229ec0354b5d8bc16e0be`.
+- Push workflow run [50592993386](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50592993386) نجح في وظائف Supabase Edge Function type check وWindows offline desktop installer وWeb checks/production build.
+- Windows job logs تؤكد أن النموذج المضمّن Qwen3 0.6B حجمه 396704672 bytes واجتاز SHA-256 المتوقع، وأن Qwen local inference أعاد `جاهز`.
+- Rust unit tests: `11 passed; 0 failed`. خطوات frontend build وNSIS installer وartifact upload نجحت. هذا لا يثبت clean install/offline على جهاز HP.
+- PR workflow run [50592996832](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50592996832) نجح أيضًا؛ Artifact ID `17353556340`، حجمه `393558552 bytes`، SHA-256 `f13f1ec26e52a9579b906a69801757e5eff18dfad9190f04c092f4469fdeccd4`، ينتهي `2027-01-03T07:18:02Z`. [رابط Artifact](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50592996832/artifacts/17353556340).
+
+### إعادة تحقق العائق دون تكرار المرحلة الثانية
+- تمت مراجعة `desktop-app/src/main.rs`: أدوات copy/move/rename تنفذ أثر نظام الملفات مباشرة، ثم تحفظ حالة الخطوة في SQLite؛ الاستئناف يوقف الخطوات التي بقيت `running` عبر `RECOVERY_BLOCKED:` بدل إعادة تنفيذها عميانيًا.
+- الحارس الحالي تخفيف أمان محافظ. لا توجد durable intent أو fingerprints محفوظة في `agent_task_steps`، ولا يوجد اختبار fault-injection يحاكي crash بعد أثر الملفات وقبل حفظ `succeeded`.
+- الاختبار الموجود يغطي تصنيف الأدوات وسلوك الحارس فقط؛ لا يثبت استردادًا آليًا idempotent. لذلك لم أضف تنفيذًا مكررًا أو تغييرًا خطرًا في هذا التشغيل.
+- التالي: فصل file operations عن Tauri/SQLite، ثم تنفيذ intent durable + streaming SHA-256 + حالات تعارض صريحة واختبارات fault-injection/temp-dir. لا يُسمح باعتبار وجود الوجهة وحده نجاحًا ولا باستبدال وجهة موجودة.
+
+### تعارض النموذج
+- الكود الحالي يضم نموذجًا واحدًا هو Unsloth Qwen3 0.6B Q4_K_M؛ قسم قرار النموذج في Master ما زال يذكر Qwen2.5 0.5B. لم يتغير اختيار النموذج أو manifest في هذا التشغيل؛ يلزم توحيد التوثيق قبل أي تبديل.
+
+### الحالة
+- **منفذ:** حارس منع replay غير المؤكد، وحزم Windows وQwen ضمن CI.
+- **مختبر:** 11 Rust tests، Qwen SHA-256 verification وlocal inference smoke test، Windows installer build، Web checks، وEdge Function type check.
+- **مفتوح:** idempotent fingerprint recovery/fault injection؛ clean install/offline وقياس RAM/startup على HP.
+- **مكتمل:** لا يوجد قبول ميداني أو إصدار منتج نهائي.
+- **متاح للتنزيل:** Actions artifact `17353556340` حتى 2027-01-03؛ ليس GitHub Release.
+- **ما أحتاجه من المستخدم:** لا شيء حاليًا.
+- لم يتغير `main`، ولم يُدمج PR، ولم يُنشر Release أو production deployment.
