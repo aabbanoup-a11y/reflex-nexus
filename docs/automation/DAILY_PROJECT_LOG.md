@@ -336,3 +336,43 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 - **متاح للتنزيل:** Actions artifact `17353556340` حتى 2027-01-03؛ ليس GitHub Release.
 - **ما أحتاجه من المستخدم:** لا شيء حاليًا.
 - لم يتغير `main`، ولم يُدمج PR، ولم يُنشر Release أو production deployment.
+
+
+## 2026-12-20 — تحقق لاحق من أحدث head وCI وArtifact
+
+### إعادة فحص الحالة الفعلية
+- أُعيدت قراءة نسخة Master من مكتبة المستخدم (آخر تعديل في المكتبة 2026-12-19) وسجل اليوم في فرع PR #57 قبل هذا التحديث.
+- المستودع عام، default branch هو `main`، ولم تُجرَ أي كتابة عليه.
+- PR #57 مفتوح Draft وغير مدمج، والفرع `fix/agent-file-recovery-guard-20261220`، لكن أحدث head الفعلي الآن هو `cfe81edbd2ec38a272d54ab4c4739a125875a046`، وليس `3e420a...` كما في الإدخال السابق.
+- PR #54 و#55 و#56 و#57 كلها مفتوحة Draft وغير مدمجة. لا توجد مراجعات مسجلة أو review threads على PR #57.
+- PR #57 مبني على PR #56؛ يجب إبقاء تسلسل الفروع واضحًا قبل أي دمج مستقبلي. لا دمج ولا تغيير base هنا.
+
+### أدلة CI الحالية على أحدث head
+- PR workflow [50661123046](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50661123046) اكتمل `success` على head `cfe81edbd2ec38a272d54ab4c4739a125875a046`.
+- Windows job `156323909398` نجح في جميع الخطوات: checkout، إعداد Node/Rust/MSVC، بناء llama-server، تجهيز runtime، تنزيل Qwen والتحقق من SHA-256، local inference smoke test، بناء frontend، Rust tests، تثبيت Tauri CLI، بناء NSIS، ورفع artifact. خطوة نشر GitHub Release كانت `skipped`.
+- السجل التفصيلي يثبت: Qwen3 0.6B = `396704672 bytes`، SHA-256 verified، والاستدلال المحلي أعاد `جاهز`. Rust unit tests: `11 passed; 0 failed`.
+- Push workflow [50661118315](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50661118315) اكتمل `success`: Web checks and production build، Supabase Edge Function type check، وWindows offline desktop installer. هذا تحقق CI فقط، ولا يثبت نشر production.
+- لا يوجد في هذه النتائج اختبار clean install أو offline runtime على جهاز HP الفعلي.
+
+### Artifact الحالي
+- Artifact ID: `17381356994`; الاسم `abanoubai-windows-local-chat`; الحجم `393571920 bytes`; SHA-256 `88e74eb410d3d53f44dbfc57ed054b8776891b4720044163813d7bffbc1fec9d`.
+- [تنزيل Artifact من GitHub Actions](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50661123046/artifacts/17381356994).
+- انتهاء الصلاحية: `2027-01-03T18:38:38Z`. هذا artifact مؤقت، وليس GitHub Release دائمًا. لا يوجد دليل تثبيت على HP.
+
+### مراجعة التنفيذ والعوائق
+- PR #57 ما زال يضيف حارسًا يمنع replay العمياني لعمليات copy/move/rename عند نتيجة غير مؤكدة؛ لا توجد durable intent أو source/destination fingerprints ولا fault-injection integration test. العائق الأساسي **ما زال مفتوحًا**؛ الحارس منفذ ومختبر كـ unit guard فقط، وليس استردادًا idempotent مكتملًا.
+- لم أضف تغييرًا واسعًا في file operations لأن التحقق من أثر filesystem والكتابة إلى SQLite يحتاج فصلًا قابلًا للاختبار، ومعالجة ملفات/مجلدات جزئية وسباقات المسارات دون overwrite.
+- النموذج الفعلي في manifest والكود هو Unsloth Qwen3 0.6B Q4_K_M، بينما قسم القرار في Master Library ما زال يذكر Qwen2.5 0.5B. هذا تعارض توثيقي حقيقي؛ لم أغير اختيار النموذج أو manifest. يلزم قرار صريح قبل تغيير النموذج المعتمد.
+- لا يوجد clean install/offline acceptance أو RAM/startup benchmark على HP EliteBook 840 G1؛ تبقى هذه البنود BLOCKED بغياب الجهاز الفعلي، ولم أستخدم جهاز المستخدم.
+- لم يتم فحص RTL end-to-end بصريًا داخل Windows runtime في هذا التشغيل. frontend build ناجح لا يثبت RTL runtime correctness.
+- لم يتم تشغيل اختبارات محلية في بيئة هذه الجلسة؛ نتائج الاختبار المذكورة أعلاه مصدرها GitHub Actions logs.
+
+### الحالة بعد هذا التحقق
+- **منفذ:** حارس منع replay غير المؤكد في PR #57؛ توثيق أدلة CI الحالية في هذا السجل.
+- **مختبر:** أحدث PR Windows CI؛ 11 Rust tests؛ Qwen SHA-256؛ Qwen local inference؛ frontend build؛ NSIS build؛ artifact upload؛ Push web checks وEdge Function type check.
+- **مفتوح:** durable idempotent recovery + crash fault injection؛ RTL end-to-end؛ مراجعة/ترتيب PR dependency chain.
+- **BLOCKED:** clean install/offline runtime وقياسات RAM/startup على HP الفعلي.
+- **مكتمل:** لا يوجد قبول منتج نهائي أو إصدار دائم.
+- **متاح للتنزيل:** Artifact `17381356994` المؤقت حتى 2027-01-03؛ ليس Release.
+- **ما أحتاجه من المستخدم:** لا شيء حاليًا. لا Plugin مطلوب.
+- لم يتغير `main`، ولم يُدمج أي PR، ولم يُنشر Release أو production deployment.
