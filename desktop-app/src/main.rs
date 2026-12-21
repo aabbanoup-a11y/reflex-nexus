@@ -1806,6 +1806,10 @@ fn is_non_idempotent_file_tool(tool: &str) -> bool {
     matches!(tool, "copy_computer_file" | "move_computer_file" | "rename_computer_file")
 }
 
+fn max_agent_tool_attempts(tool: &str) -> usize {
+    if is_non_idempotent_file_tool(tool) { 1 } else { 3 }
+}
+
 fn needs_file_recovery_review(status: &str, tool: &str, error: &str) -> bool {
     (status == "running" && is_non_idempotent_file_tool(tool))
         || error.starts_with("RECOVERY_BLOCKED:")
@@ -2055,7 +2059,8 @@ async fn run_agent_task(app: AppHandle, task_id: String) -> Result<AgentTask,Str
         }
         let mut succeeded=false;
         let mut last_error=String::new();
-        for _ in 0..3 {
+        let max_attempts = max_agent_tool_attempts(&step.tool);
+        for _ in 0..max_attempts {
             update_agent_step(app.clone(),task_id.clone(),step.step_index,"running".into(),None,None)?;
             let parsed:serde_json::Value=serde_json::from_str(&step.input_json).map_err(|e|format!("مدخلات الخطوة تالفة: {e}"))?;
             let app_for_tool=app.clone(); let tool=step.tool.clone();
@@ -2068,10 +2073,17 @@ async fn run_agent_task(app: AppHandle, task_id: String) -> Result<AgentTask,Str
                     succeeded=true; break;
                 },
                 Err(error)=>{
-                    last_error=error;
+                    last_error = if is_non_idempotent_file_tool(&step.tool) {
+                        format!("RECOVERY_BLOCKED: نتيجة عملية الملفات غير مؤكدة؛ أوقفت إعادة المحاولة التلقائية. السبب الأصلي: {error}")
+                    } else {
+                        error
+                    };
                     update_agent_step(app.clone(),task_id.clone(),step.step_index,"failed".into(),None,Some(last_error.clone()))?;
-                    let _=app.emit("agent-task-progress",serde_json::json!({"task_id":task_id,"step_index":step.step_index,"status":"retrying","error":last_error}));
-                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    let progress_status = if is_non_idempotent_file_tool(&step.tool) { "recovery_blocked" } else { "retrying" };
+                    let _=app.emit("agent-task-progress",serde_json::json!({"task_id":task_id,"step_index":step.step_index,"status":progress_status,"error":last_error}));
+                    if !is_non_idempotent_file_tool(&step.tool) {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                    }
                 }
             }
         }
@@ -2128,7 +2140,7 @@ fn main() {
 
 #[cfg(test)]
 mod agent_planning_tests {
-    use super::{is_non_idempotent_file_tool, needs_file_recovery_review, parse_agent_plan, valid_agent_tool};
+    use super::{is_non_idempotent_file_tool, max_agent_tool_attempts, needs_file_recovery_review, parse_agent_plan, valid_agent_tool};
 
     #[test]
     fn accepts_only_allowlisted_windows_tools() {
@@ -2141,6 +2153,10 @@ mod agent_planning_tests {
         assert!(is_non_idempotent_file_tool("move_computer_file"));
         assert!(is_non_idempotent_file_tool("rename_computer_file"));
         assert!(!is_non_idempotent_file_tool("list_computer_files"));
+        assert_eq!(max_agent_tool_attempts("copy_computer_file"), 1);
+        assert_eq!(max_agent_tool_attempts("move_computer_file"), 1);
+        assert_eq!(max_agent_tool_attempts("rename_computer_file"), 1);
+        assert_eq!(max_agent_tool_attempts("list_computer_files"), 3);
         assert!(needs_file_recovery_review("running", "move_computer_file", ""));
         assert!(!needs_file_recovery_review("running", "list_computer_files", ""));
         assert!(needs_file_recovery_review("failed", "copy_computer_file", "RECOVERY_BLOCKED: uncertain"));
