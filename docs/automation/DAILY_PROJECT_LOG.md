@@ -376,3 +376,40 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 - **متاح للتنزيل:** Artifact `17381356994` المؤقت حتى 2027-01-03؛ ليس Release.
 - **ما أحتاجه من المستخدم:** لا شيء حاليًا. لا Plugin مطلوب.
 - لم يتغير `main`، ولم يُدمج أي PR، ولم يُنشر Release أو production deployment.
+
+
+## 2026-12-21 — منع إعادة المحاولة داخل نفس التشغيل لعمليات الملفات غير المؤكدة
+
+### فحص ما قبل التغيير
+- تمت قراءة مرجع Master من مكتبة المستخدم وسجل التنفيذ الحالي على فرع العمل، ثم فحص PR #57 وقراءة التنفيذ الفعلي في `desktop-app/src/main.rs`.
+- PR #57 ما زال Open / Draft / Unmerged؛ الفرع `fix/agent-file-recovery-guard-20261220`. المستودع default branch هو `main`.
+- تبين أن الحارس السابق يمنع replay بعد restart عندما تكون الخطوة `running` أو تحمل `RECOVERY_BLOCKED:`، لكنه لا يمنع حلقة المحاولات الثلاث داخل نفس الاستدعاء بعد أن ترجع عملية copy/move/rename بخطأ عقب احتمال حدوث أثر filesystem.
+
+### ما نُفذ
+- أضيف `max_agent_tool_attempts`: عمليات `copy_computer_file` و`move_computer_file` و`rename_computer_file` لها محاولة واحدة فقط، بينما الأدوات الأخرى تحتفظ بثلاث محاولات.
+- عند فشل أداة ملفات، تُحفظ علامة `RECOVERY_BLOCKED:` مع وصف أن النتيجة غير مؤكدة، ويُرسل حدث تقدم `recovery_blocked` بدل `retrying`. هذا يمنع إعادة الأثر تلقائيًا داخل التشغيل الحالي، كما يمنع الحارس الموجود إعادة تنفيذه عند resume لاحق.
+- تم تصحيح تقرير التوقف ليذكر أن عملية الملفات لم تُعَد محاولتها، ويعرض عدد المحاولات الفعلي للأدوات الأخرى.
+- أضيفت unit assertions لعدد المحاولات المسموح لكل فئة أداة.
+- Commit 1: `deb2b2e88f2215338ce94e53d70b10c67997c3ef`.
+- Commit 2: `b83c37fc67100217abafe6521370c03588ba2405`.
+- الملفات المعدلة في PR #57: `desktop-app/src/main.rs`؛ وسجل اليوم الحالي.
+
+### التحقق والاختبارات
+- تم read-back للملف بعد التعديل والتأكد من وجود الدالة الجديدة ومنطق marker والتقرير المحدث.
+- تم التحقق من أن PR #57 يشير إلى head `deb2b2e88f2215338ce94e53d70b10c67997c3ef` قبل commit التقرير؛ head المتوقع بعده `b83c37fc67100217abafe6521370c03588ba2405`.
+- لم يظهر workflow run مرتبط بـ commit الأول عند الاستعلام الأول. CI للـ head الأخير ما زال بانتظار إعادة الفحص؛ لا تُعلن الاختبارات ناجحة قبل ظهور سجل GitHub Actions.
+- لم تُشغّل اختبارات محلية في بيئة هذا التشغيل.
+
+### الحدود المتبقية
+- هذا إصلاح احترازي محدود، وليس idempotent fingerprint recovery. لا تزال durable intent وstreaming SHA-256 verification وfault-injection crash tests غير منفذة.
+- لا يُسمح باعتبار وجود الوجهة وحده دليل نجاح، ولا overwrite لأي وجهة موجودة.
+- clean install / offline runtime / قياسات RAM وstartup على HP EliteBook 840 G1 لم تُختبر.
+- لا تغيير على `main`، ولا merge، ولا Release، ولا production deployment.
+
+### الحالة
+- **منفذ:** منع retry الآلي لعمليات الملفات ذات النتيجة غير المؤكدة داخل التشغيل وعند الاستئناف.
+- **مختبر:** read-back فقط؛ اختبارات Rust وWindows CI بانتظار run مؤكد.
+- **مقترح / مفتوح:** intent + fingerprint recovery، fault injection، وفصل file operations لاختبارها في temp directories.
+- **مكتمل:** لا؛ الإصدار والقبول الميداني غير مكتملين.
+- **متاح للتنزيل:** لا يوجد Artifact جديد مثبت لهذا commit حتى وقت كتابة هذا الإدخال.
+- **ما أحتاجه من المستخدم:** لا شيء حاليًا.
