@@ -171,3 +171,245 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 ### User input / integrations
 - No Plugin or additional permission is currently required for the above repository work.
 - No user action is needed now; do not ask for credentials or signing keys.
+
+
+## 2026-12-20 — مراجعة البناء، تحديث المهام، وحماية استئناف الملفات
+
+### المرجع والحالة
+- تمت قراءة نسخة Library من `AbanoubAI_Master_Project.md` (آخر تعديل ظاهر 2026-12-19) وسجل اليوم الموجود في فرع التطوير.
+- المستودع: `aabbanoup-a11y/reflex-nexus`; الفرع الحالي لهذا الإصلاح: `fix/agent-file-recovery-guard-20261220`.
+- PR #54 مفتوح Draft وغير مدمج، head `f12dfaaef16237a459079381713d7c154b4b6b04`.
+- PR #55 و#56 مفتوحان Draft وغير مدمجين. PR #56 head `f4509ef08e692f1c3cdfe3bd4b2ecbc8be46785f`.
+- PR #57 مفتوح Draft وغير مدمج، مبني على فرع PR #56. رابط: https://github.com/aabbanoup-a11y/reflex-nexus/pull/57.
+- commits في PR #57: `21bd9bfadd547a1266a483addd75cbfebe788d65`, `9128ccd281eccde5f6df963d24c79ab5848f863b`, `596424cd1ec80c23446b7ff404c2f6e52d334d23`. الملف الوحيد المعدل: `desktop-app/src/main.rs`.
+
+### ما نُفذ
+- أُضيف حارس استئناف لعمليات `copy_computer_file`, `move_computer_file`, `rename_computer_file`: إذا ظلت الخطوة بحالة `running` بعد إعادة فتح التطبيق، أو وُسمت سابقًا بنتيجة غير مؤكدة، يوقف الوكيل المهمة ويعرض تقريرًا بدل إعادة تنفيذ أثر ملفات قد يكون تم بالفعل.
+- أُضيفت تأكيدات unit test لتحديد عمليات الملفات غير idempotent، والتأكد من أن عمليات القراءة لا تتأثر بالحارس.
+- صُححت فواصل الأسطر في تقرير الاستئناف، وصُحح import الاختبارات بعد مراجعة read-back.
+- هذا **تخفيف أمان مؤقت** وليس استعادة تلقائية كاملة. ما زال يلزم تنفيذ intent + fingerprint للتحقق من أن الوجهة تطابق المصدر، مع اختبار انقطاع حقيقي.
+
+### الاختبارات
+- لم يظهر حتى لحظة هذا السجل workflow run مرتبط بآخر head `596424cd1ec80c23446b7ff404c2f6e52d334d23`; لذلك اختبارات Rust وWindows CI لهذا التغيير **بانتظار التشغيل**، ولا تُعد ناجحة بعد.
+- آخر Windows CI ناجح للبناء الزمني الأحدث هو run `50564309350` على PR #54 head `f12dfaa...`; الخطوات تضمنت llama-server، Qwen smoke test، frontend build، Rust tests، NSIS installer ورفع artifact. هذا لا يختبر PR #57.
+- أحدث Artifact زمنيًا: `17340399422`, الحجم `393,577,906` bytes، SHA-256 `4059dc309b721638890f705967d27707d57bfa36d11d306b88ef36ff796010c7`, ينتهي `2027-01-03T01:40:14Z`. الرابط: https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50564309350/artifacts/17340399422. ليس GitHub Release، ولم يثبت clean install أو التشغيل على HP.
+- Artifact PR #56 run `50488701076` أقدم زمنيًا (19 ديسمبر) رغم احتوائه تغييرات pinning؛ لا يُسمى أحدث بناء زمنيًا.
+
+### بحث اليوم
+- llama.cpp upstream releases: https://github.com/ggml-org/llama.cpp/releases — ظهر الإصدار b13504 بتاريخ 19 ديسمبر 2026؛ قائمة الإصدارات تعرض Windows x64 CPU كمنصة بناء. لم يظهر في نتائج الإصدار ما يثبت تحسنًا مباشرًا لجهاز i5-4300U؛ لا تغيير runtime مقترح دون benchmark.
+- Qwen2.5 0.5B GGUF model card: https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF — Apache-2.0، وQ4_K_M ظاهر بحجم يقارب 491 MB. هذه ليست نفس النسخة المضمنة في الكود الحالي.
+- SQLite transactional guarantees: https://www.sqlite.org/transactional.html — معاملات SQLite ذرية ومتينة عند crash، لكن ذلك لا يجعل معاملة SQLite والآثار الخارجية على نظام الملفات عملية ذرية واحدة؛ لذلك يلزم بروتوكول استرداد مستقل.
+- فُحص كود `desktop-app/src/main.rs` وتبين أن manifest الحالي يثبت Unsloth Qwen3 0.6B GGUF، بينما Master Project Library ما زال يذكر Qwen2.5 0.5B. هذا تعارض توثيقي/قرار نموذج لم يُحسم؛ لم يتم تبديل النموذج أو تعديل manifest تلقائيًا.
+
+### المهام المجدولة
+- تم تحديث المهام الثلاث الموجودة بالفعل (ولم تُنشأ نسخ مكررة): بحث وتخطيط AbanoubAI، تنفيذ تطوير AbanoubAI، حل عوائق AbanoubAI.
+- جميعها أكدت نجاح التحديث وبقيت نشطة على مواعيد القاهرة 08:00 و14:00 و20:00.
+- تم طلب تشغيل فوري للثلاثة؛ بدأت جميعها inline في هذه المحادثة. هذا لا يعني أنها ستعمل بين الجلسات خارج مواعيدها.
+- التعليمات الجديدة تسمح بالبحث والإصلاحات والاختبارات والـ commits وDraft PR دون انتظار موافقة روتينية؛ لا تسمح بالكتابة إلى main أو الدمج أو نشر Release أو تعديل الإنتاج أو الإنفاق المدفوع.
+
+### ما لم يُختبر / العوائق
+- PR #57 CI: بانتظار ظهور workflow run.
+- clean install وoffline runtime على HP EliteBook 840 G1: غير مختبرين.
+- استعادة تلقائية بــ fingerprint لعمليات الملفات: غير منفذة.
+- تضارب تسمية/اختيار Qwen2.5 0.5B في Master مقابل Qwen3 0.6B في manifest: يحتاج حسمًا موثقًا، ولم يجرِ تغيير النموذج.
+- لا حاجة إلى Plugin إضافي أو ربط جهاز المستخدم حاليًا.
+
+### ما أحتاجه من المستخدم
+- لا شيء حاليًا؛ المطلوب من المستخدم تجربة مثبت Windows عنده لاحقًا وإبلاغنا بنتيجة التثبيت والتشغيل، لأن هذا الاختبار لا يمكن استبداله بنتائج CI.
+
+
+## 2026-12-20 — تحديث البحث والتحقق بعد تشغيل CI
+
+### GitHub الحالي بعد إعادة الفحص
+- PR #54: مفتوح Draft وغير مدمج؛ head الحالي `f12dfaaef16237a459079381713d7c154b4b6b04`. Windows workflow run [50564309350](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50564309350) نجح بالكامل: بناء llama-server، تجهيز Qwen، smoke test محلي، بناء الواجهة، Rust tests، NSIS، ورفع artifact. خطوة نشر Release كانت skipped.
+- PR #55 و#56 و#57: كلها مفتوحة Draft وغير مدمجة. PR #57 هو `fix/agent-file-recovery-guard-20261220`، head `23409b23c64959cc9cba7f36c629407ec80e3203`.
+- تصحيح مهم لسجل 04:14: workflow run [50579726118](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50579726118) على PR #57 اكتمل الآن بنجاح. جميع الخطوات 1–17 نجحت، بما فيها `Run desktop Rust unit tests` و`Build compact Windows NSIS installer` و`Upload Windows installers`; Release step skipped. فرع PR #57 ما زال يستخدم checkout@v4 وsetup-node@v4 في workflow الموروث، رغم أن فرع PR #54 الأحدث يستخدم checkout@v6 وsetup-node@v7؛ ينبغي توحيدهما عند إعادة ترتيب سلسلة PRs، لا إنشاء تغيير مكرر الآن.
+- Artifact أحدث زمنيًا: [run 50579726118 / artifact 17348210556](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50579726118/artifacts/17348210556)، الحجم 393,578,224 bytes، SHA-256 `2229623e0a950c50ce81350e2a39f9f75035b741c5d751ec25f9e275c1e2d299`، انتهاء الصلاحية 2027-01-03 04:34:39 UTC. هذا Actions artifact وليس GitHub Release، ولم يُثبت تثبيته على جهاز HP.
+- Artifact السابق من PR #54 run 50564309350: artifact 17340399422، SHA-256 `4059dc309b721638890f705967d27707d57bfa36d11d306b88ef36ff796010c7`. لا تستخدمه باعتباره الأحدث بعد ظهور artifact PR #57.
+
+### نتائج البحث الجديدة / إعادة التقييم
+1. **النموذج المحلي:** الكود الحالي يثبت نموذجًا واحدًا فقط: Unsloth Qwen3 0.6B Q4_K_M، ملف يقارب 397 MB، Apache-2.0، revision ثابت وSHA-256 مثبت في `desktop-app/src/main.rs` والـ workflow. بطاقة Qwen الرسمية تؤكد أن Qwen3-0.6B-GGUF مرخص Apache-2.0؛ لا توجد بيانات أداء موثوقة على i5-4300U في المصادر التي فُحصت. التكلفة الترخيصية المعلنة صفر، لكن التنزيل/التوزيع يستهلك نحو 397 MB قبل runtime. لا يُقترح استبداله.
+   - المصدر: https://huggingface.co/Qwen/Qwen3-0.6B-GGUF (بطاقة النموذج، راجعت 2026-12-20).
+2. **llama.cpp:** صفحة الإصدارات تعرض b13504 بتاريخ 2026-12-19؛ سجل الإصدار الذي ظهر يتضمن إصلاح OpenCL وليس تحسين CPU واضحًا لهذا الجهاز. واجهة server الرسمية تدعم CPU quantized inference وSSE streaming وschema-constrained JSON وfunction calling، بينما المشروع بالفعل يبني llama-server ويستخدم streaming ويشغّل smoke test. لذلك لا توجد فجوة مثبتة تبرر ترقية runtime الآن.
+   - المصادر: https://github.com/ggml-org/llama.cpp/releases ؛ https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md (راجعت 2026-12-20).
+3. **SQLite:** الكود الحالي يفعّل WAL وsynchronous=FULL وbusy_timeout=5000؛ لا حاجة لإضافة WAL مرة أخرى. WAL يحسن تزامن القراءة والكتابة على قاعدة محلية، لكنه لا يجعل معاملة SQLite وأثر نظام الملفات معاملة واحدة؛ لذلك لا يحل فجوة استئناف copy/move/rename.
+   - المصدر: https://www.sqlite.org/wal.html (راجعت 2026-12-20).
+4. **سلامة وكيل Windows:** Tauri capabilities/permissions تسمح بتحديد الأوامر والنطاقات المسموحة وتقلل وصول الواجهة إلى النظام؛ هذا يدعم استمرار نهج typed allowlist وعدم تمرير shell حر إلى النموذج. Microsoft UI Automation يوفر Invoke/Value/Property patterns، لكن التوافق يختلف بين التطبيقات.
+   - المصادر: https://v2.tauri.app/security/permissions/ ؛ https://v2.tauri.app/reference/javascript/shell/ ؛ https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-controlpatternsoverview.
+5. **WinApp CLI:** الإصدار v0.8.0 ظاهر بتاريخ 2026-11-07، لكن المشروع يصف الأداة بأنها Public Preview/experimental. يدعم inspect/search/get-value/set-value/invoke عبر UIA، بينما بعض أوامر حقن الماوس/الكيبورد تتطلب سطح مكتب تفاعليًا غير مقفل. مناسب كأداة تقييم خارجية أو harness اختبارات، وليس اعتماد runtime أو حزمة داخلية الآن؛ سيزيد التعقيد والحجم ويضيف سطح اعتماد.
+   - المصادر: https://github.com/microsoft/WinAppCli/releases ؛ https://learn.microsoft.com/en-us/windows/apps/dev-tools/winapp-cli/ui-automation.
+6. **إثبات المنشأ:** GitHub يدعم التحقق من artifact attestations دون إنترنت بعد الحصول على ملف attestation والجذور الموثوقة. لا يظهر في workflow الحالي إعداد attestation؛ اقتراح مستقبلي منخفض الأولوية بعد استقرار سلسلة PRs، وليس شرطًا لتعطيل التسليم الحالي.
+   - المصدر: https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/verify-attestations-offline.
+
+### ترتيب الأولويات (الأثر / الجهد / المخاطر)
+| الأولوية | الفجوة أو التحسين | الأثر | الجهد | المخاطر | القرار |
+|---|---|---:|---:|---:|---|
+| 1 | استبدال حارس PR #57 المؤقت باسترداد idempotent يعتمد intent + بصمة SHA-256 وحالة تعارض | عالٍ | متوسط | متوسط | أفضل تسليم للمرحلة الثانية |
+| 2 | اختبار تثبيت نظيف وOffline وقياس startup/RAM على HP | عالٍ | متوسط | منخفض | قبول ميداني لازم؛ لا يمكن إثباته من CI |
+| 3 | توحيد workflow actions بين سلسلة PRs المتفرعة | متوسط | منخفض | منخفض | عند إعادة ترتيب/تحديث الفروع لتجنب تباين الإصدارات |
+| 4 | تقييم UI Automation على تطبيق اختبار غير ضار | متوسط | عالٍ | متوسط | prototype فقط بعد إغلاق استرداد الملفات |
+| 5 | Artifact attestations | متوسط | منخفض-متوسط | منخفض | تحسين سلسلة توريد لاحق، لا يغيّر التشغيل المحلي |
+
+### تسليم المرحلة الثانية — تحسين واحد فقط
+- **المهمة:** بناء بروتوكول استرداد idempotent لعمليات `copy_computer_file` و`move_computer_file` و`rename_computer_file` بدل الإيقاف الاحترازي الحالي.
+- **المكوّن المحتمل:** `desktop-app/src/main.rs`، مخطط `agent_task_steps`، وطبقة file tools.
+- **التصميم المطلوب:** كتابة intent durable قبل أثر الملفات؛ حفظ المصدر/الوجهة ونوع العملية وحجم المصدر وبصمة SHA-256؛ بعد restart، إذا طابقت الوجهة البصمة المتوقعة، سجّل الخطوة succeeded دون إعادة تنفيذ؛ إذا بقي المصدر والوجهة غير متعارضين، أعد المحاولة وفق سياسة محددة؛ إذا ظهرت وجهة مختلفة أو حالة ملتبسة، انتقل إلى recovery_blocked ولا تستبدل أي ملف. تجنب اعتبار وجود الوجهة وحده نجاحًا.
+- **معيار القبول:** اختبار fault-injection يوقف التنفيذ بعد نجاح filesystem operation وقبل تحديث SQLite؛ بعد إعادة فتح التطبيق ثم طلب resume مرتين، تنتهي الخطوة مرة واحدة دون نسخة مكررة أو overwrite أو فقدان مصدر. اختبارات إضافية: destination mismatch، source changed، move/rename source absent، legacy rows بلا intent، وفشل SHA/read. يجب أن تمر Rust tests وWindows CI.
+- **الاعتماديات:** لا Plugin ولا خدمة خارجية؛ sha2 موجود بالفعل في Cargo dependencies. راعِ أداء hashing للملفات الكبيرة واستخدم streaming hash بدل تحميل الملف كاملًا للذاكرة.
+- **المخاطر:** سباق بين التحقق والتنفيذ، symlink/path traversal، ملفات تتغير أثناء hashing، وعمليات move عبر volumes. أبقِ canonical path/root checks ورفض الحالات غير المؤكدة، ولا تضف shell حرًا.
+
+### العوائق المتوقعة للمرحلة الثالثة
+- لا يوجد اختبار clean install أو Offline على HP EliteBook 840 G1؛ لا يمكن استبداله بنتائج CI.
+- PR #57 يطبق حارسًا محافظًا فقط؛ لا يقدم استردادًا آليًا ببصمة.
+- تباين GitHub Actions بين PR #54 (v6/v7) وسلسلة PR #55–#57 (v4) يحتاج توحيدًا قبل دمج أي سلسلة.
+- لا يوجد قياس موثق لزمن startup أو tokens/sec أو peak RAM على i5-4300U.
+- Master Project Library يذكر Qwen2.5 0.5B في قسم القرار القديم بينما manifest الحالي يثبت Qwen3 0.6B؛ سجّل هذا كتعارض قرار/توثيق ولا تغيّر النموذج تلقائيًا.
+
+### الحالة النهائية
+- **مقترح:** استرداد idempotent بالبصمة؛ اختبار قبول ميداني؛ توحيد workflow branches؛ تقييم UIA؛ artifact attestations.
+- **منفذ:** حارس إيقاف replay غير المؤكد في PR #57؛ الكود موجود في فرع Draft.
+- **مختبر:** Windows CI run 50579726118 نجح بجميع خطواته، بما فيها Rust tests وNSIS وartifact upload؛ كذلك run 50564309350 على PR #54 نجح. لم نراجع عدد اختبارات Rust من logs التفصيلية في هذا التشغيل، لذلك لا نذكر رقمًا.
+- **مكتمل:** لا يوجد إصدار منتج مكتمل أو قبول ميداني؛ اكتمال CI لا يساوي اكتمال التطبيق.
+- **متاح للتنزيل:** Actions artifact 17348210556 مؤقت حتى 2027-01-03 04:34:39 UTC؛ لا يوجد Release دائم.
+- لم يُكتب إلى main، ولم يُدمج أي PR، ولم يُنشر Release أو production deployment.
+
+### ما أحتاجه من المستخدم
+- لا شيء حاليًا.
+
+
+## 2026-12-20 — تصحيح تحقق PR #57 على أحدث commit
+
+### تحقق GitHub بعد آخر تحديث للسجل
+- تمت مراجعة المرجع الرئيسي في Library بتاريخ تعديل 2026-12-19، وسجل اليوم الحالي على فرع PR #57، ثم إعادة قراءة كود `desktop-app/src/main.rs` والـ diff.
+- PR #57 ما زال مفتوحًا Draft وغير مدمج: https://github.com/aabbanoup-a11y/reflex-nexus/pull/57
+- الفرع: `fix/agent-file-recovery-guard-20261220`; أحدث head وقت الفحص: `3e420a44354002c9543229ec0354b5d8bc16e0be`.
+- تم العثور على Windows workflow run **50592996832** على نفس head SHA، واكتمل `success`. الخطوات المؤكدة: Build llama-server، stage runtime، bundle Qwen، Qwen conversation smoke test، frontend build، Rust unit tests، NSIS installer، artifact upload. خطوة Publish tagged Windows release كانت **skipped**.
+- Artifact الناتج: **17353556340**, الحجم **393,558,552 bytes**, SHA-256 `f13f1ec26e52a9579b906a69801757e5eff18dfad9190f04c092f4469fdeccd4`, ينتهي **2027-01-03T07:18:02Z**. الرابط: https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50592996832/artifacts/17353556340. هذا Actions artifact مؤقت وليس GitHub Release.
+- run 50579726118/artifact 17348210556 أقدم، ولا ينبغي وصفه بأنه الأحدث بعد ظهور run 50592996832.
+- لم يتم إثبات clean install أو offline runtime على HP EliteBook 840 G1.
+
+### مراجعة التنفيذ الحالي — نتيجة دقيقة
+- PR #57 يضيف حارسًا يمنع إعادة تشغيل copy/move/rename عندما تكون الخطوة السابقة بقيت `running` أو تحمل `RECOVERY_BLOCKED:`; هذا يحوّل النتيجة إلى `failed/paused` ويعرض تقريرًا.
+- لا توجد بعد أعمدة durable intent أو source/destination fingerprint في جدول `agent_task_steps`. لا توجد عملية SHA-256 للتحقق من أن الوجهة هي أثر العملية السابقة.
+- أدوات copy/move/rename ما زالت تنفذ filesystem operation مباشرةً ثم تعتمد على تحديث SQLite اللاحق؛ بالتالي لا يزال الاسترداد التلقائي بالبصمة غير منفذ. الحارس الحالي **تخفيف أمان محافظ فقط**.
+- الاختبارات الجديدة تختبر تصنيف الأدوات وقرار إيقاف replay، ولا تمثل fault-injection لاختبار انقطاع فعلي بعد الأثر وقبل commit قاعدة البيانات.
+- تم فحص `update_agent_step` و`resume_agent_task`: فشل خطوة recovery يضع المهمة في `paused`، لكن مسار resume يعيد اختيار الخطوة الفاشلة؛ الحارس يوقفها مجددًا دون تنفيذ الأثر. هذا آمن لكنه يتطلب تدخلًا/إعادة تخطيط ولا يحل التعافي التلقائي.
+
+### القرار التالي
+- لا نضيف fingerprint recovery مباشرةً عبر تعديل واسع غير مختبر. الخطوة البرمجية التالية يجب أن تفصل طبقة عمليات الملفات عن `AppHandle`/قاعدة البيانات لتسمح باختبارات temp-dir، ثم تضيف intent durable وبصمة streaming SHA-256 وfault injection. لا يُعتبر وجود الوجهة وحده دليل نجاح، ولا يتم overwrite لأي وجهة موجودة.
+- يجب التعامل مع نسخ المجلدات بصورة منفصلة: manifest/baseline للأحجام والبصمات لكل ملف، وحدود للعمق وعدد العناصر، ورفض partial-copy غير المؤكد. لا نعلن دعم استعادة تلقائية للمجلدات قبل اختبارات ذلك.
+- لم يتم إجراء commit جديد في هذا التشغيل؛ لم تُنفذ تغييرات كود جديدة لأن البنية الحالية لا توفر بعد طبقة قابلة للاختبار، والتنفيذ المتسرع قد يؤدي إلى overwrite أو اعتبار أثر جزئي نجاحًا.
+
+### الحالة
+- **منفذ:** حارس منع replay غير المؤكد في PR #57.
+- **مختبر:** Windows CI على أحدث head `3e420a44354002c9543229ec0354b5d8bc16e0be` نجح؛ يشمل Rust tests وبناء المثبت واختبار Qwen smoke.
+- **غير منفذ:** intent + fingerprint recovery؛ fault-injection integration tests؛ clean install/offline على جهاز المستخدم.
+- **غير مكتمل:** المنتج ككل؛ لا يوجد Release رسمي.
+- **متاح للتنزيل:** Actions artifact 17353556340 حتى 2027-01-03T07:18:02Z.
+- لا main write، لا merge، لا Release، ولا تغييرات إنتاج.
+
+
+## 2026-12-20 — تحقق مستقل من تشغيل CI وسلامة الاستئناف
+
+### أدلة GitHub الجديدة
+- تم فحص PR #57: لا توجد مراجعات مسجلة أو review threads؛ لا يوجد ما يثبت قبولًا بشريًا للـ PR.
+- الفرع: `fix/agent-file-recovery-guard-20261220`، head الموثق `3e420a44354002c9543229ec0354b5d8bc16e0be`.
+- Push workflow run [50592993386](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50592993386) نجح في وظائف Supabase Edge Function type check وWindows offline desktop installer وWeb checks/production build.
+- Windows job logs تؤكد أن النموذج المضمّن Qwen3 0.6B حجمه 396704672 bytes واجتاز SHA-256 المتوقع، وأن Qwen local inference أعاد `جاهز`.
+- Rust unit tests: `11 passed; 0 failed`. خطوات frontend build وNSIS installer وartifact upload نجحت. هذا لا يثبت clean install/offline على جهاز HP.
+- PR workflow run [50592996832](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50592996832) نجح أيضًا؛ Artifact ID `17353556340`، حجمه `393558552 bytes`، SHA-256 `f13f1ec26e52a9579b906a69801757e5eff18dfad9190f04c092f4469fdeccd4`، ينتهي `2027-01-03T07:18:02Z`. [رابط Artifact](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50592996832/artifacts/17353556340).
+
+### إعادة تحقق العائق دون تكرار المرحلة الثانية
+- تمت مراجعة `desktop-app/src/main.rs`: أدوات copy/move/rename تنفذ أثر نظام الملفات مباشرة، ثم تحفظ حالة الخطوة في SQLite؛ الاستئناف يوقف الخطوات التي بقيت `running` عبر `RECOVERY_BLOCKED:` بدل إعادة تنفيذها عميانيًا.
+- الحارس الحالي تخفيف أمان محافظ. لا توجد durable intent أو fingerprints محفوظة في `agent_task_steps`، ولا يوجد اختبار fault-injection يحاكي crash بعد أثر الملفات وقبل حفظ `succeeded`.
+- الاختبار الموجود يغطي تصنيف الأدوات وسلوك الحارس فقط؛ لا يثبت استردادًا آليًا idempotent. لذلك لم أضف تنفيذًا مكررًا أو تغييرًا خطرًا في هذا التشغيل.
+- التالي: فصل file operations عن Tauri/SQLite، ثم تنفيذ intent durable + streaming SHA-256 + حالات تعارض صريحة واختبارات fault-injection/temp-dir. لا يُسمح باعتبار وجود الوجهة وحده نجاحًا ولا باستبدال وجهة موجودة.
+
+### تعارض النموذج
+- الكود الحالي يضم نموذجًا واحدًا هو Unsloth Qwen3 0.6B Q4_K_M؛ قسم قرار النموذج في Master ما زال يذكر Qwen2.5 0.5B. لم يتغير اختيار النموذج أو manifest في هذا التشغيل؛ يلزم توحيد التوثيق قبل أي تبديل.
+
+### الحالة
+- **منفذ:** حارس منع replay غير المؤكد، وحزم Windows وQwen ضمن CI.
+- **مختبر:** 11 Rust tests، Qwen SHA-256 verification وlocal inference smoke test، Windows installer build، Web checks، وEdge Function type check.
+- **مفتوح:** idempotent fingerprint recovery/fault injection؛ clean install/offline وقياس RAM/startup على HP.
+- **مكتمل:** لا يوجد قبول ميداني أو إصدار منتج نهائي.
+- **متاح للتنزيل:** Actions artifact `17353556340` حتى 2027-01-03؛ ليس GitHub Release.
+- **ما أحتاجه من المستخدم:** لا شيء حاليًا.
+- لم يتغير `main`، ولم يُدمج PR، ولم يُنشر Release أو production deployment.
+
+
+## 2026-12-20 — تحقق لاحق من أحدث head وCI وArtifact
+
+### إعادة فحص الحالة الفعلية
+- أُعيدت قراءة نسخة Master من مكتبة المستخدم (آخر تعديل في المكتبة 2026-12-19) وسجل اليوم في فرع PR #57 قبل هذا التحديث.
+- المستودع عام، default branch هو `main`، ولم تُجرَ أي كتابة عليه.
+- PR #57 مفتوح Draft وغير مدمج، والفرع `fix/agent-file-recovery-guard-20261220`، لكن أحدث head الفعلي الآن هو `cfe81edbd2ec38a272d54ab4c4739a125875a046`، وليس `3e420a...` كما في الإدخال السابق.
+- PR #54 و#55 و#56 و#57 كلها مفتوحة Draft وغير مدمجة. لا توجد مراجعات مسجلة أو review threads على PR #57.
+- PR #57 مبني على PR #56؛ يجب إبقاء تسلسل الفروع واضحًا قبل أي دمج مستقبلي. لا دمج ولا تغيير base هنا.
+
+### أدلة CI الحالية على أحدث head
+- PR workflow [50661123046](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50661123046) اكتمل `success` على head `cfe81edbd2ec38a272d54ab4c4739a125875a046`.
+- Windows job `156323909398` نجح في جميع الخطوات: checkout، إعداد Node/Rust/MSVC، بناء llama-server، تجهيز runtime، تنزيل Qwen والتحقق من SHA-256، local inference smoke test، بناء frontend، Rust tests، تثبيت Tauri CLI، بناء NSIS، ورفع artifact. خطوة نشر GitHub Release كانت `skipped`.
+- السجل التفصيلي يثبت: Qwen3 0.6B = `396704672 bytes`، SHA-256 verified، والاستدلال المحلي أعاد `جاهز`. Rust unit tests: `11 passed; 0 failed`.
+- Push workflow [50661118315](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50661118315) اكتمل `success`: Web checks and production build، Supabase Edge Function type check، وWindows offline desktop installer. هذا تحقق CI فقط، ولا يثبت نشر production.
+- لا يوجد في هذه النتائج اختبار clean install أو offline runtime على جهاز HP الفعلي.
+
+### Artifact الحالي
+- Artifact ID: `17381356994`; الاسم `abanoubai-windows-local-chat`; الحجم `393571920 bytes`; SHA-256 `88e74eb410d3d53f44dbfc57ed054b8776891b4720044163813d7bffbc1fec9d`.
+- [تنزيل Artifact من GitHub Actions](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50661123046/artifacts/17381356994).
+- انتهاء الصلاحية: `2027-01-03T18:38:38Z`. هذا artifact مؤقت، وليس GitHub Release دائمًا. لا يوجد دليل تثبيت على HP.
+
+### مراجعة التنفيذ والعوائق
+- PR #57 ما زال يضيف حارسًا يمنع replay العمياني لعمليات copy/move/rename عند نتيجة غير مؤكدة؛ لا توجد durable intent أو source/destination fingerprints ولا fault-injection integration test. العائق الأساسي **ما زال مفتوحًا**؛ الحارس منفذ ومختبر كـ unit guard فقط، وليس استردادًا idempotent مكتملًا.
+- لم أضف تغييرًا واسعًا في file operations لأن التحقق من أثر filesystem والكتابة إلى SQLite يحتاج فصلًا قابلًا للاختبار، ومعالجة ملفات/مجلدات جزئية وسباقات المسارات دون overwrite.
+- النموذج الفعلي في manifest والكود هو Unsloth Qwen3 0.6B Q4_K_M، بينما قسم القرار في Master Library ما زال يذكر Qwen2.5 0.5B. هذا تعارض توثيقي حقيقي؛ لم أغير اختيار النموذج أو manifest. يلزم قرار صريح قبل تغيير النموذج المعتمد.
+- لا يوجد clean install/offline acceptance أو RAM/startup benchmark على HP EliteBook 840 G1؛ تبقى هذه البنود BLOCKED بغياب الجهاز الفعلي، ولم أستخدم جهاز المستخدم.
+- لم يتم فحص RTL end-to-end بصريًا داخل Windows runtime في هذا التشغيل. frontend build ناجح لا يثبت RTL runtime correctness.
+- لم يتم تشغيل اختبارات محلية في بيئة هذه الجلسة؛ نتائج الاختبار المذكورة أعلاه مصدرها GitHub Actions logs.
+
+### الحالة بعد هذا التحقق
+- **منفذ:** حارس منع replay غير المؤكد في PR #57؛ توثيق أدلة CI الحالية في هذا السجل.
+- **مختبر:** أحدث PR Windows CI؛ 11 Rust tests؛ Qwen SHA-256؛ Qwen local inference؛ frontend build؛ NSIS build؛ artifact upload؛ Push web checks وEdge Function type check.
+- **مفتوح:** durable idempotent recovery + crash fault injection؛ RTL end-to-end؛ مراجعة/ترتيب PR dependency chain.
+- **BLOCKED:** clean install/offline runtime وقياسات RAM/startup على HP الفعلي.
+- **مكتمل:** لا يوجد قبول منتج نهائي أو إصدار دائم.
+- **متاح للتنزيل:** Artifact `17381356994` المؤقت حتى 2027-01-03؛ ليس Release.
+- **ما أحتاجه من المستخدم:** لا شيء حاليًا. لا Plugin مطلوب.
+- لم يتغير `main`، ولم يُدمج أي PR، ولم يُنشر Release أو production deployment.
+
+
+## 2026-12-21 — منع إعادة المحاولة داخل نفس التشغيل لعمليات الملفات غير المؤكدة
+
+### فحص ما قبل التغيير
+- تمت قراءة مرجع Master من مكتبة المستخدم وسجل التنفيذ الحالي على فرع العمل، ثم فحص PR #57 وقراءة التنفيذ الفعلي في `desktop-app/src/main.rs`.
+- PR #57 ما زال Open / Draft / Unmerged؛ الفرع `fix/agent-file-recovery-guard-20261220`. المستودع default branch هو `main`.
+- تبين أن الحارس السابق يمنع replay بعد restart عندما تكون الخطوة `running` أو تحمل `RECOVERY_BLOCKED:`، لكنه لا يمنع حلقة المحاولات الثلاث داخل نفس الاستدعاء بعد أن ترجع عملية copy/move/rename بخطأ عقب احتمال حدوث أثر filesystem.
+
+### ما نُفذ
+- أضيف `max_agent_tool_attempts`: عمليات `copy_computer_file` و`move_computer_file` و`rename_computer_file` لها محاولة واحدة فقط، بينما الأدوات الأخرى تحتفظ بثلاث محاولات.
+- عند فشل أداة ملفات، تُحفظ علامة `RECOVERY_BLOCKED:` مع وصف أن النتيجة غير مؤكدة، ويُرسل حدث تقدم `recovery_blocked` بدل `retrying`. هذا يمنع إعادة الأثر تلقائيًا داخل التشغيل الحالي، كما يمنع الحارس الموجود إعادة تنفيذه عند resume لاحق.
+- تم تصحيح تقرير التوقف ليذكر أن عملية الملفات لم تُعَد محاولتها، ويعرض عدد المحاولات الفعلي للأدوات الأخرى.
+- أضيفت unit assertions لعدد المحاولات المسموح لكل فئة أداة.
+- Commit 1: `deb2b2e88f2215338ce94e53d70b10c67997c3ef`.
+- Commit 2: `b83c37fc67100217abafe6521370c03588ba2405`.
+- الملفات المعدلة في PR #57: `desktop-app/src/main.rs`؛ وسجل اليوم الحالي.
+
+### التحقق والاختبارات
+- تم read-back للملف بعد التعديل والتأكد من وجود الدالة الجديدة ومنطق marker والتقرير المحدث.
+- تم التحقق من أن PR #57 يشير إلى head `deb2b2e88f2215338ce94e53d70b10c67997c3ef` قبل commit التقرير؛ head المتوقع بعده `b83c37fc67100217abafe6521370c03588ba2405`.
+- لم يظهر workflow run مرتبط بـ commit الأول عند الاستعلام الأول. CI للـ head الأخير ما زال بانتظار إعادة الفحص؛ لا تُعلن الاختبارات ناجحة قبل ظهور سجل GitHub Actions.
+- لم تُشغّل اختبارات محلية في بيئة هذا التشغيل.
+
+### الحدود المتبقية
+- هذا إصلاح احترازي محدود، وليس idempotent fingerprint recovery. لا تزال durable intent وstreaming SHA-256 verification وfault-injection crash tests غير منفذة.
+- لا يُسمح باعتبار وجود الوجهة وحده دليل نجاح، ولا overwrite لأي وجهة موجودة.
+- clean install / offline runtime / قياسات RAM وstartup على HP EliteBook 840 G1 لم تُختبر.
+- لا تغيير على `main`، ولا merge، ولا Release، ولا production deployment.
+
+### الحالة
+- **منفذ:** منع retry الآلي لعمليات الملفات ذات النتيجة غير المؤكدة داخل التشغيل وعند الاستئناف.
+- **مختبر:** read-back فقط؛ اختبارات Rust وWindows CI بانتظار run مؤكد.
+- **مقترح / مفتوح:** intent + fingerprint recovery، fault injection، وفصل file operations لاختبارها في temp directories.
+- **مكتمل:** لا؛ الإصدار والقبول الميداني غير مكتملين.
+- **متاح للتنزيل:** لا يوجد Artifact جديد مثبت لهذا commit حتى وقت كتابة هذا الإدخال.
+- **ما أحتاجه من المستخدم:** لا شيء حاليًا.
