@@ -2088,7 +2088,11 @@ async fn run_agent_task(app: AppHandle, task_id: String) -> Result<AgentTask,Str
             }
         }
         if !succeeded {
-            let report=format!("توقفت المهمة عند الخطوة {} من {}.\nالخطوة: {}\nالأداة: {}\nالسبب بعد 3 محاولات: {}\nيمكن استئناف المهمة لاحقًا بعد معالجة السبب.",step.step_index+1,total_steps,step.title,step.tool,last_error);
+            let report = if is_non_idempotent_file_tool(&step.tool) {
+                format!("توقفت المهمة بأمان عند الخطوة {} من {}.\nالخطوة: {}\nالأداة: {}\nالسبب: {}\nلم تتم إعادة المحاولة تلقائيًا لأن نتيجة عملية الملفات قد تكون غير مؤكدة. افحص المصدر والوجهة قبل إعادة التخطيط.", step.step_index + 1, total_steps, step.title, step.tool, last_error)
+            } else {
+                format!("توقفت المهمة عند الخطوة {} من {}.\nالخطوة: {}\nالأداة: {}\nالسبب بعد {} محاولات: {}\nيمكن استئناف المهمة لاحقًا بعد معالجة السبب.", step.step_index + 1, total_steps, step.title, step.tool, max_attempts, last_error)
+            };
             set_agent_task_summary(app.clone(),task_id.clone(),report)?;
             let tasks=list_agent_tasks(app.clone())?;
             return tasks.into_iter().find(|t|t.id==task_id).ok_or_else(||"تعذر تحميل حالة المهمة بعد التوقف.".into());
