@@ -447,3 +447,6 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 - الخطوة التالية: مراجعة diff ثم فتح Draft PR وتشغيل Windows CI؛ بعد نجاحه نقارن حجم المثبت قبل/بعد ونفحص artifact الناتج.
 - تصحيح إضافي في واجهة أول تشغيل: تحديث الاسم الظاهر من Qwen2.5 القديم إلى Qwen3 0.6B الفعلي، وتعديل الحجم التقريبي إلى 397 MB. مسار المحادثة لم يتغير: بعد اكتمال download_model، تُفعّل الواجهة صندوق الكتابة والإرسال، ثم chat_local يستدعي Qwen المحلي عبر llama-server ويحفظ المحادثة محليًا.
 - تحقق قراءة الكود: `setReady(true)` يخفي بطاقة الإعداد ويُفعّل prompt/send؛ معالج composer يرسل إلى `chat_local`، و`chat_local` يشغّل/يتصل بـ Qwen المحلي. هذا تحقق static/read-back وليس اختبار محادثة داخل Windows installer الجديد.
+- استكمال 2026-12-23: تم تحديث `desktop-app/README_AR.md` لإزالة الوصف القديم الذي يقول إن النموذج مضمن في المثبت، وشرح تنزيله عند أول تشغيل.
+- أضيفت خطوة CI صريحة `Verify Qwen is excluded from installer inputs` تتحقق من إعداد موارد Tauri ومن عدم وجود ملف GGUF في مجلد staging قبل بناء NSIS.
+- لا تزال آلية استكمال تنزيل النموذج بعد انقطاع الشبكة غير مضافة؛ لم يتم الادعاء بأنها تعمل.
