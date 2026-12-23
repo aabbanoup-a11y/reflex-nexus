@@ -178,20 +178,7 @@ fn app_dirs(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
 fn seed_offline_assets(app: &AppHandle) -> Result<(), String> {
     let resource = app.path().resource_dir().map_err(|e| e.to_string())?;
     let (base, models_dir) = app_dirs(app)?;
-    let bundled_models = resource.join("binaries").join("models");
-    for model in MODELS.iter() {
-        let destination = model_path(&models_dir, model);
-        let valid_existing = destination.metadata().map(|m| model_size_valid(m.len(), model.bytes)).unwrap_or(false);
-        if !valid_existing {
-            let source = bundled_models.join(model.filename);
-            if source.metadata().map(|m| model_size_valid(m.len(), model.bytes)).unwrap_or(false) {
-                let temp = destination.with_extension("gguf.seed");
-                if destination.exists() { fs::remove_file(&destination).map_err(|e| format!("تعذر استبدال ملف النموذج المحلي: {e}"))?; }
-                fs::copy(&source, &temp).map_err(|e| format!("تعذر تجهيز النموذج المحلي {}: {e}", model.name))?;
-                fs::rename(&temp, &destination).map_err(|e| format!("تعذر تثبيت النموذج المحلي {}: {e}", model.name))?;
-            }
-        }
-    }
+    // The chat model is intentionally not bundled. It is downloaded on demand into app data.
     let whisper_source = resource.join("binaries").join("whisper").join("ggml-tiny.bin");
     let whisper_destination = base.join("ggml-tiny.bin");
     let whisper_ready = whisper_destination.metadata().map(|m| m.len() > 50_000_000).unwrap_or(false);
