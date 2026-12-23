@@ -125,6 +125,18 @@ jobs:
         run: cargo test
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
+      - name: Verify Qwen is excluded from installer inputs
+        shell: pwsh
+        run: |
+          $config = Get-Content 'desktop-app/tauri.conf.json' -Raw | ConvertFrom-Json
+          $resources = @($config.bundle.resources)
+          if ($resources -contains 'binaries/models/' -or $resources -contains 'binaries/models') {
+            throw 'Qwen model directory must not be bundled in the Windows installer'
+          }
+          if (Test-Path 'desktop-app/binaries/models/Qwen3-0.6B-Q4_K_M.gguf') {
+            throw 'Qwen model unexpectedly exists in the installer staging directory'
+          }
+          Write-Host "PASS: Qwen is excluded from Tauri resources; only the runtime is packaged."
       - name: Build compact Windows NSIS installer
         working-directory: desktop-app
         run: cargo tauri build --bundles nsis
