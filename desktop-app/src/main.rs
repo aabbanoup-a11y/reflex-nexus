@@ -177,7 +177,7 @@ fn app_dirs(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
 
 fn seed_offline_assets(app: &AppHandle) -> Result<(), String> {
     let resource = app.path().resource_dir().map_err(|e| e.to_string())?;
-    let (base, models_dir) = app_dirs(app)?;
+    let (base, _models_dir) = app_dirs(app)?;
     // The chat model is intentionally not bundled. It is downloaded on demand into app data.
     let whisper_source = resource.join("binaries").join("whisper").join("ggml-tiny.bin");
     let whisper_destination = base.join("ggml-tiny.bin");
