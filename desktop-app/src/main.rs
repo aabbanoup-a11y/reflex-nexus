@@ -442,6 +442,7 @@ async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
         hasher.update(&buffer[..n]);
     }
     let digest = hex::encode(hasher.finalize());
+    drop(source);
     if let Some(expected) = model.sha256 {
         if digest != expected {
             let _ = fs::remove_file(&temp);
