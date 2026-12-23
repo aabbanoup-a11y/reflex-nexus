@@ -123,8 +123,25 @@ jobs:
       - name: Run desktop Rust unit tests
         working-directory: desktop-app
         run: cargo test
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+      - name: Cache Rust-installed Tauri CLI
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\.cargo\bin\cargo-tauri.exe
+            ~\.cargo\registry\index
+            ~\.cargo\registry\cache
+            ~\.cargo\registry\src
+            ~\.cargo\git\db
+          key: ${{ runner.os }}-tauri-cli-v2
+      - name: Install Tauri CLI when not cached
+        shell: pwsh
+        run: |
+          $tauriCli = Join-Path $env:USERPROFILE '.cargo\bin\cargo-tauri.exe'
+          if (-not (Test-Path $tauriCli)) {
+            cargo install tauri-cli --version "^2" --locked
+          } else {
+            Write-Host "Using cached Tauri CLI: $tauriCli"
+          }
       - name: Verify Qwen is excluded from installer inputs
         shell: pwsh
         run: |
