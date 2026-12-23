@@ -341,7 +341,7 @@ fn spec(id: &str) -> Result<&'static ModelSpec, String> {
 fn model_path(models: &Path, model: &ModelSpec) -> PathBuf { models.join(model.filename) }
 
 fn model_size_valid(actual: u64, expected: u64) -> bool {
-    actual >= expected.saturating_sub(10_000_000) && actual <= expected.saturating_add(10_000_000)
+    actual == expected
 }
 
 #[tauri::command]
@@ -2370,3 +2370,25 @@ mod computer_access_tests {
 }
 
 
+
+
+#[cfg(test)]
+mod model_download_tests {
+    use super::{content_range_start, model_size_valid};
+
+    #[test]
+    fn parses_http_content_range_start_offset() {
+        assert_eq!(content_range_start("bytes 128-255/1024"), Some(128));
+        assert_eq!(content_range_start("bytes 0-255/1024"), Some(0));
+        assert_eq!(content_range_start("bytes */1024"), None);
+        assert_eq!(content_range_start("items 128-255/1024"), None);
+        assert_eq!(content_range_start("bytes invalid/1024"), None);
+    }
+
+    #[test]
+    fn requires_exact_model_file_size() {
+        assert!(model_size_valid(396_704_672, 396_704_672));
+        assert!(!model_size_valid(396_704_671, 396_704_672));
+        assert!(!model_size_valid(396_704_673, 396_704_672));
+    }
+}
