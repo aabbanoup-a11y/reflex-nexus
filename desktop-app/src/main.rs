@@ -2311,11 +2311,11 @@ mod model_artifact_tests {
     use super::model_size_valid;
 
     #[test]
-    fn accepts_only_the_expected_small_model_size_band() {
-        assert!(model_size_valid(397_807_936, 397_000_000));
-        assert!(model_size_valid(390_000_000, 397_000_000));
-        assert!(!model_size_valid(380_000_000, 397_000_000));
-        assert!(!model_size_valid(410_000_001, 397_000_000));
+    fn accepts_only_the_exact_pinned_model_size() {
+        assert!(model_size_valid(396_704_672, 396_704_672));
+        assert!(!model_size_valid(390_000_000, 396_704_672));
+        assert!(!model_size_valid(396_704_671, 396_704_672));
+        assert!(!model_size_valid(396_704_673, 396_704_672));
     }
 }
 
