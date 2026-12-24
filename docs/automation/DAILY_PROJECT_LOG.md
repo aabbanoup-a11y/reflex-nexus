@@ -461,3 +461,33 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 - تم تحديث الاختبار ليقبل الحجم الدقيق فقط ويرفض القيم الأعلى/الأدنى ببايت واحد، مع الإبقاء على اختبارات Content-Range.
 - Commit: `9d9c5bddeb6192c6f2756b7563a57997a320c94d`.
 - التشغيلات السابقة أُلغيت بسبب دفع commits أحدث على نفس الفرع مع concurrency cancel-in-progress؛ لذلك لا تُحتسب تلك التشغيلات كفشل اختبارات كود، ولا كنجاح. مطلوب Windows CI واحد على أحدث head.
+
+## تحقق مستقل — 2026-12-24
+
+### الحالة الفعلية على GitHub
+- تمت قراءة سجل هذا الفرع ومرجع Master من مكتبة المستخدم قبل الفحص.
+- فرع العمل: `feat/separate-model-download-20261223`؛ آخر commit موثق في السجل: `c817062d92462ffba66e6dc46bc3444935ddcfd9`.
+- PR #58 ما زال مسار التغيير الجاري؛ لا توجد مراجعات أو review threads مسجلة في فحص 2026-12-24.
+- Windows workflow run [51367087012](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/51367087012) مرتبط بالـ head المذكور، واكتمل Success. Windows job: `158702032488`.
+- خطوات CI التي ظهرت Success: بناء llama-server، تجهيز CPU runtime، تنزيل Qwen إلى مجلد CI مؤقت، smoke test لمحادثة Qwen، بناء الواجهة، Rust tests، فحص استبعاد GGUF من موارد المثبت، بناء NSIS ورفع Artifact. خطوة نشر Release كانت Skipped.
+- Artifact `17678885819` رُفع بحجم `6,466,645` بايت، وSHA-256 للأرشيف `e1c718b13b7ace736dea8e1054d1c8a48ca3a3d7ae2bfe4ac2111e8415c6c37d`. هو Actions artifact مؤقت وليس Release دائمًا.
+- لم يتغير main ولم يحدث merge أو Release.
+
+### مراجعة الكود — نتيجة جديدة تستحق الإصلاح
+- في `desktop-app/src/main.rs`، كل من `list_models` و`download_model` يعتبران الملف المحلي صالحًا إذا طابق الحجم الدقيق فقط. وبالتحديد، `download_model` يرجع نجاحًا مبكرًا عندما يكون حجم `final_path` مساويًا للحجم المتوقع، قبل فحص SHA-256.
+- لذلك يمكن لملف GGUF تالف أو معدل محليًا مع الاحتفاظ بالحجم نفسه أن يظهر على أنه Downloaded، وأن يتجاوز مسار التحقق من SHA-256. هذا لا يثبت وجود استغلال، لكنه فجوة سلامة/تكامل فعلية في التحقق من ملف النموذج المحلي.
+- السبب الجذري: التحقق المشفر SHA-256 مطبق على ملف `.download` المكتمل فقط، وليس على الملف النهائي الموجود مسبقًا؛ وحالة الواجهة تعتمد على الحجم وحده.
+- لم أعدل الكود في هذا التشغيل لأن الحل الصحيح يجب أن يحافظ على سرعة بدء التطبيق ولا يقرأ 396.7 MB من القرص عند كل تهيئة للواجهة. الإصلاح المقترح: فصل حالة "موجود بالحجم" عن "تم التحقق"، والتحقق من SHA-256 عند طلب تشغيل النموذج أو عبر cache تحقق مرتبط ببيانات الملف، ثم عرض إعادة تنزيل واضحة عند الفشل. أضف regression test لملف بنفس الحجم وبصمة خاطئة، واختبر إعادة تنزيله دون overwrite غير آمن.
+
+### CI maintenance
+- سجلات Windows job تُظهر تحذير Node 20 على `actions/checkout@v4`, `actions/setup-node@v4`, `actions/upload-artifact@v4`, `actions/cache@v4` و`ilammy/msvc-dev-cmd@v1`. لم يفشل البناء؛ التحذير صيانة مستقبلية وليس سبب فشل حالي.
+- GitHub أعلن إزالة Node 20 من Actions runners في 23 سبتمبر 2026. الإصدارات الرسمية الأحدث التي ظهرت في بحث 24 ديسمبر: checkout@v7 وsetup-node@v7 وupload-artifact@v7؛ يلزم التحقق من cache وmsvc action قبل ترقية منفصلة.
+- مصادر: https://blog.github.com/changelog/2026-09-23-node-20-is-no-longer-available-in-github-actions/ ؛ https://github.com/actions/setup-node/releases ؛ https://github.com/actions/upload-artifact/releases.
+
+### الحالة والتصنيف
+- منفذ: فصل النموذج عن المثبت، تدفق التنزيل الجزئي، التحقق من SHA-256 للملف المكتمل حديثًا، وخط CI الذي يثبت استبعاد GGUF من موارد المثبت.
+- مختبر: Windows CI على GitHub Actions في run `51367087012`؛ لا أضيف عدد اختبارات Rust هنا دون استخراج ملخص الاختبار من السجل النصي الكامل.
+- غير مختبر / BLOCKED: التثبيت النظيف، تشغيل Offline بعد إعادة التشغيل، قطع اتصال حقيقي أثناء التنزيل، صحة ملف نموذج محلي موجود مسبقًا بنفس الحجم، RTL end-to-end، وقياسات RAM/زمن بدء النموذج على HP EliteBook 840 G1.
+- لم يتم تغيير الكود أو تشغيل اختبارات جديدة في هذا التحقق؛ هذا تحديث سجل مبني على قراءة GitHub وCI.
+- الخطوة التالية: إصلاح تحقق سلامة الملف المحلي مع اختبار regression، ثم ترقية Actions التي لا تزال تستدعي Node 20 بعد التحقق من إصداراتها الرسمية.
+- لا يحتاج المستخدم إلى إجراء أو Plugin حاليًا.
