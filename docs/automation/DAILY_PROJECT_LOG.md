@@ -461,3 +461,74 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 - تم تحديث الاختبار ليقبل الحجم الدقيق فقط ويرفض القيم الأعلى/الأدنى ببايت واحد، مع الإبقاء على اختبارات Content-Range.
 - Commit: `9d9c5bddeb6192c6f2756b7563a57997a320c94d`.
 - التشغيلات السابقة أُلغيت بسبب دفع commits أحدث على نفس الفرع مع concurrency cancel-in-progress؛ لذلك لا تُحتسب تلك التشغيلات كفشل اختبارات كود، ولا كنجاح. مطلوب Windows CI واحد على أحدث head.
+
+## 2026-12-24 — مراجعة البحث التقني والتحقق من تسليم المثبّت المنفصل
+
+### ما فُحص اليوم
+- تمت قراءة Master Project من مكتبة المستخدم (نسخة Library 3) وسجل DAILY_PROJECT_LOG على فرع PR #58 قبل أي كتابة.
+- فُحص repository metadata والفرع الافتراضي، قائمة الفروع، طلبات PR المفتوحة، PR #58 وbase/head، diff الملفات الستة، ملف Windows workflow، وملف `desktop-app/src/main.rs` في مسار تنزيل النموذج.
+- فُحص GitHub Actions run `51367075499`، جميع jobs/steps، سجل Windows job، وartifact metadata.
+- بحث المصادر الرسمية/الأصلية: إصدارات llama.cpp حتى 23 ديسمبر 2026، توثيق server وdeveloper notes، وبطاقة Qwen3-0.6B-GGUF.
+
+### الحالة الفعلية على GitHub
+- Repository: `aabbanoup-a11y/reflex-nexus`; default branch `main`.
+- PR #58: https://github.com/aabbanoup-a11y/reflex-nexus/pull/58 — Open / Draft / Unmerged.
+- Branch: `feat/separate-model-download-20261223`; head `c817062d92462ffba66e6dc46bc3444935ddcfd9`; base `fix/agent-file-recovery-guard-20261220` at `27ee8803dcfce6f5481864cfcf0f465839671116`.
+- أنشئ فرع هذا التقرير: `research/daily-2026-12-24` من head أعلاه. لا تغيير على `main`، ولا merge أو Release أو production deployment.
+- الفروع PR #54/#55/#56/#57/#58 ظهرت كطلبات مفتوحة Draft في بحث GitHub الحالي؛ لا يوجد ما يثبت دمجها.
+
+### ما هو موجود بالفعل — لا نكرر تنفيذه
+- مدير نموذج Qwen، زر تنزيل، تقدم التنزيل، تخزين النموذج محليًا، والتحقق من SHA-256 موجودة قبل تغيير فصل النموذج.
+- PR #58 يزيل `binaries/models/` من موارد Tauri ويوقف seed من الموارد؛ Qwen يُنزّل عند الطلب إلى app data. llama-server يظل ضمن المثبّت.
+- تنزيل جزئي عبر HTTP Range موجود. التنفيذ يقبل 206 عند بداية Content-Range مطابقة، يعيد التنزيل من الصفر إذا تجاهل الخادم Range وأعاد 200، ثم يتحقق من الحجم الدقيق `396704672` وبصمة SHA-256 قبل اعتماد النموذج.
+- توجد اختبارات Rust لمحلل بداية Content-Range وللحجم الدقيق؛ لم أجد اختبار تكامل يحاكي دورة انقطاع/استكمال كاملة.
+- توجد محادثات محلية وSQLite وstreaming ووكيل Windows typed allowlist. حارس copy/move/rename في PR #57 يمنع replay غير المؤكد، لكنه ليس durable idempotent recovery.
+
+### CI وArtifact
+- Workflow run `51367075499`: https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/51367075499 — Completed / Success على head `c817062d92462ffba66e6dc46bc3444935ddcfd9`.
+- Windows job `158702173646`: llama-server build، CPU runtime stage، تنزيل Qwen إلى CI temp، SHA-256، Qwen local inference smoke test، frontend build، Rust tests، exclusion check، NSIS build، وartifact upload: Success. Release step: Skipped.
+- Rust tests: `13 passed; 0 failed`.
+- Qwen smoke test: `جاهز`; Qwen SHA-256 تحقق؛ استبعاد النموذج من installer inputs تحقق.
+- Web checks (TypeScript، project unit tests، security/policy checks، offline planner، lint، web build): Success. Supabase Edge Function type check وserver policy tests: Success.
+- Artifact `17676989272`, `abanoubai-windows-local-chat`, ZIP size `6466785` bytes, SHA-256 `295d369c47c6ecd4845c152d6d7402913080ef29e4ce605d38f3dba532c8f7a9`, expires `2027-01-06T15:37:03Z`: https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/51367075499/artifacts/17676989272.
+- يحتوي على NSIS installer بحجم `6485204` bytes. النموذج (~396.7 MB) غير مضمن؛ أول تنزيل يحتاج إنترنت، وبعد التحقق يمكن استخدام الشات Offline. Artifact مؤقت وليس Release.
+
+### بحث حديث وتقييم الملاءمة
+1. **llama.cpp upstream releases:** سجل الإصدارات الرسمي يعرض إصدارات pre-release حديثة بتاريخ 23 ديسمبر (مثل b13643/b13664). لم أجد في سجل التغيير الظاهر دليلًا على تحسن CPU محدد لجهاز i5-4300U يبرر ترقية runtime الآن. التوصية: تثبيت النسخة الحالية وقياسها قبل أي ترقية. المصدر: https://github.com/ggml-org/llama.cpp/releases.
+2. **llama.cpp server:** الوثائق الرسمية تغطي server محلي وواجهات streaming؛ developer notes تعرض resumable SSE replay buffer كميزة تطويرية opt-in بهوية conversation ID وبافر محدود. هذا لا يساوي استئناف مهمة Windows أو استعادة تنزيل النموذج. يمكن تقييمه لاحقًا إذا ظهرت مشكلة انقطاع stream في واجهة الشات؛ لا حاجة لتغيير المنتج الآن. المصدر: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md وhttps://github.com/ggml-org/llama.cpp/blob/master/tools/server/README-dev.md.
+3. **Qwen3 0.6B GGUF:** بطاقة Qwen الرسمية تصنف المستودع Apache-2.0 وتوضح فئة 0.6B؛ نتائج GGUF الرسمية تعرض أحجامًا تختلف حسب التكميم (Q8_0 قرابة 639 MB)، بينما ملف Unsloth Q4_K_M المثبت في المشروع حجمه 396.7 MB. لا توجد benchmark موثوقة في المصادر التي فُحصت على i5-4300U/8GB؛ لا أعد بأداء قبل قياس الجهاز. المصدر: https://huggingface.co/Qwen/Qwen3-0.6B-GGUF.
+4. **SQLite والتخزين المحلي:** الكود يستخدم SQLite للمحادثات، والسجل السابق يوثق WAL وFULL synchronous؛ لا فائدة من إعادة اقتراح ذلك. WAL لا يجعل عملية filesystem وcommit SQLite معاملة ذرية واحدة، لذلك لا يحل استئناف عمليات الملفات. المصدر الرسمي: https://www.sqlite.org/wal.html.
+
+### الأولويات المختصرة
+| الترتيب | التحسين | الأثر | الجهد | المخاطر | الحالة |
+|---|---|---:|---:|---:|---|
+| 1 | اختبارات تكامل تنزيل Range عبر mock HTTP server مع fault injection | عالٍ | متوسط | منخفض-متوسط | فجوة مؤكدة؛ مقترح للمرحلة التالية |
+| 2 | durable intent + fingerprints لاسترداد copy/move/rename | عالٍ | عالٍ | متوسط-عالٍ | فجوة مؤكدة؛ بعد عزل طبقة الملفات |
+| 3 | قياس startup/RAM/tokens-sec وclean offline install على HP | عالٍ | متوسط | منخفض | BLOCKED حتى اختبار Windows فعلي |
+| 4 | تقييم resumable SSE من llama.cpp | متوسط | متوسط | متوسط | بحثي فقط؛ لا تنفذ قبل إثبات مشكلة stream |
+| 5 | ترقية llama.cpp إلى prerelease حديث | غير مثبت | متوسط | متوسط | لا أوصي بها الآن |
+
+### تسليم المهمة الثانية — تحسين واحد فقط
+- **المهمة:** بناء اختبارات تكامل deterministic لمدير تنزيل Qwen باستخدام mock HTTP server محلي، دون الاعتماد على الإنترنت أو تنزيل النموذج الحقيقي.
+- **المكوّن المحتمل:** فصل منطق HTTP/range والكتابة/التحقق من `download_model` في وحدة قابلة للاختبار داخل `desktop-app/src/main.rs` أو وحدة جديدة مثل `desktop-app/src/model_download.rs`.
+- **الحالات المطلوبة:** 206 صحيح يكمل من offset؛ الخادم يتجاهل Range ويرد 200 فيبدأ truncate من الصفر؛ Content-Range offset غير مطابق؛ body مبتور؛ حجم أكبر/أقل؛ SHA-256 خاطئ؛ فشل كتابة؛ ملف نهائي موجود مسبقًا لا يُفقد ولا يُستبدل قبل اكتمال التحقق.
+- **معيار القبول:** اختبارات Rust تثبت أن الملف النهائي لا يُعتمد إلا بعد الحجم الدقيق والبصمة الصحيحة، وأن كل حالات الانقطاع/الرفض تعيد حالة خطأ واضحة مع الاحتفاظ بجزء صالح فقط، ولا تفسد ملف نموذج نهائي موجود. ثم Windows CI يمر على نفس الاختبارات.
+- **الاعتمادات:** لا Plugin ولا خدمة مدفوعة؛ لا حاجة لاتصال خارجي في الاختبارات. تجنب حفظ بيانات النموذج كاملًا في RAM.
+- **المخاطر:** تزامن تنزيلين إلى نفس ملف .download، التحقق الجزئي من Content-Range، وسلامة الملف النهائي عند الاستبدال على Windows. لا تغيّر النموذج أو الترخيص أو الحجم المثبت.
+
+### المهمة الثالثة — العوائق المتوقعة
+- لا اختبار clean install أو تشغيل Offline أو قياس أداء على HP EliteBook 840 G1؛ CI ليس بديلًا عن الجهاز الفعلي.
+- لا اختبار fault-injection لانقطاع Range فعلي/محاكى على مستوى HTTP stream؛ هذا هو أعلى خطر مباشر للميزة الجديدة.
+- استرداد file operations ما زال guard-only؛ durable intent/fingerprints غير منفذة.
+- تعارض توثيقي: Master section 3 يذكر Qwen2.5 0.5B بينما الكود وUI وmanifest في PR #58 تشير إلى Unsloth Qwen3 0.6B Q4_K_M؛ لا تغيّر النموذج تلقائيًا.
+- لا يوجد Release دائم؛ artifact مؤقت حتى 6 يناير 2027.
+- لا حاجة لربط Plugin أو مشاركة بيانات دخول.
+
+### التصنيف الختامي
+- **مقترح:** اختبارات تكامل تنزيل Range هي التحسين الواحد التالي؛ ثم idempotent file recovery.
+- **منفذ:** فصل Qwen عن موارد المثبّت في PR #58؛ إنشاء فرع تقرير اليوم.
+- **مختبر:** run `51367075499`؛ 13 Rust tests؛ Qwen smoke test؛ frontend build؛ installer build؛ web/policy/type checks.
+- **مكتمل:** لا يوجد قبول منتج نهائي أو اختبار HP أو Release دائم.
+- **متاح للتنزيل:** Actions artifact `17676989272` المؤقت.
+- **ما أحتاجه من المستخدم:** لا شيء حاليًا.
+
