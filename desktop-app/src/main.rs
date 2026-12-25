@@ -49,7 +49,7 @@ const MODELS: [ModelSpec; 1] = [
         id: "qwen3-0.6b",
         name: "Unsloth Qwen3 0.6B Instruct",
         filename: "Qwen3-0.6B-Q4_K_M.gguf",
-        bytes: 397_000_000,
+        bytes: 396_704_672,
         repo: "unsloth/Qwen3-0.6B-GGUF",
         revision: "060ae942940c11394cfb1a7313ddcb92c2c4db11",
         license: "Apache-2.0",
@@ -177,21 +177,8 @@ fn app_dirs(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
 
 fn seed_offline_assets(app: &AppHandle) -> Result<(), String> {
     let resource = app.path().resource_dir().map_err(|e| e.to_string())?;
-    let (base, models_dir) = app_dirs(app)?;
-    let bundled_models = resource.join("binaries").join("models");
-    for model in MODELS.iter() {
-        let destination = model_path(&models_dir, model);
-        let valid_existing = destination.metadata().map(|m| model_size_valid(m.len(), model.bytes)).unwrap_or(false);
-        if !valid_existing {
-            let source = bundled_models.join(model.filename);
-            if source.metadata().map(|m| model_size_valid(m.len(), model.bytes)).unwrap_or(false) {
-                let temp = destination.with_extension("gguf.seed");
-                if destination.exists() { fs::remove_file(&destination).map_err(|e| format!("تعذر استبدال ملف النموذج المحلي: {e}"))?; }
-                fs::copy(&source, &temp).map_err(|e| format!("تعذر تجهيز النموذج المحلي {}: {e}", model.name))?;
-                fs::rename(&temp, &destination).map_err(|e| format!("تعذر تثبيت النموذج المحلي {}: {e}", model.name))?;
-            }
-        }
-    }
+    let (base, _models_dir) = app_dirs(app)?;
+    // The chat model is intentionally not bundled. It is downloaded on demand into app data.
     let whisper_source = resource.join("binaries").join("whisper").join("ggml-tiny.bin");
     let whisper_destination = base.join("ggml-tiny.bin");
     let whisper_ready = whisper_destination.metadata().map(|m| m.len() > 50_000_000).unwrap_or(false);
@@ -354,7 +341,7 @@ fn spec(id: &str) -> Result<&'static ModelSpec, String> {
 fn model_path(models: &Path, model: &ModelSpec) -> PathBuf { models.join(model.filename) }
 
 fn model_size_valid(actual: u64, expected: u64) -> bool {
-    actual >= expected.saturating_sub(10_000_000) && actual <= expected.saturating_add(10_000_000)
+    actual == expected
 }
 
 #[tauri::command]
@@ -368,36 +355,85 @@ fn list_models(app: AppHandle, state: State<'_, RuntimeState>) -> Result<Vec<Mod
     }).collect())
 }
 
+fn content_range_start(value: &str) -> Option<u64> {
+    let range = value.strip_prefix("bytes ")?;
+    let (start, _) = range.split_once('-')?;
+    start.parse().ok()
+}
+
 #[tauri::command]
 async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
     let model = spec(&id)?;
     let (_, dir) = app_dirs(&app)?;
     let final_path = model_path(&dir, model);
     if final_path.metadata().map(|m| model_size_valid(m.len(), model.bytes)).unwrap_or(false) { return Ok(()); }
+
+    // Keep a partial file between attempts. The pinned model revision makes Range retries deterministic.
     let temp = dir.join(format!("{}.download", model.filename));
-    let url = format!("https://huggingface.co/{}/resolve/{}/{}?download=true", model.repo, model.revision, model.filename);
-    let client = Client::builder().timeout(Duration::from_secs(60 * 60)).build().map_err(|e| e.to_string())?;
-    let mut response = client.get(url).send().await.map_err(|e| format!("تعذر تنزيل النموذج: {e}"))?;
-    if !response.status().is_success() { return Err(format!("خادم النماذج أعاد الحالة {}", response.status())); }
-    let mut file = tokio::fs::File::create(&temp).await.map_err(|e| e.to_string())?;
-    let mut received: u64 = 0;
-    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
-        received += chunk.len() as u64;
-        if received > model.bytes.saturating_add(10_000_000) { let _ = tokio::fs::remove_file(&temp).await; return Err("حجم الملف أكبر من المتوقع؛ أوقفنا التنزيل".into()); }
-        file.write_all(&chunk).await.map_err(|e| e.to_string())?;
-        let pct = ((received as f64 / model.bytes as f64) * 100.0).floor() as u8;
-        let _ = app.emit("model-download-progress", serde_json::json!({"id":id,"percent":pct,"received":received,"total":model.bytes}));
+    let mut received = temp.metadata().map(|m| m.len()).unwrap_or(0);
+    if received > model.bytes {
+        tokio::fs::remove_file(&temp).await.map_err(|e| format!("تعذر حذف تنزيل جزئي غير صالح: {e}"))?;
+        received = 0;
     }
-    file.flush().await.map_err(|e| e.to_string())?;
-    file.sync_all().await.map_err(|e| e.to_string())?;
-    drop(file);
-    if !model_size_valid(received, model.bytes) {
-        let _ = tokio::fs::remove_file(&temp).await;
-        return Err(format!("الملف غير مكتمل: {received} من {} بايت", model.bytes));
+
+    if received < model.bytes {
+        let url = format!("https://huggingface.co/{}/resolve/{}/{}?download=true", model.repo, model.revision, model.filename);
+        let client = Client::builder().timeout(Duration::from_secs(60 * 60)).build().map_err(|e| e.to_string())?;
+        let mut request = client.get(url);
+        if received > 0 {
+            request = request.header(reqwest::header::RANGE, format!("bytes={received}-"));
+        }
+        let mut response = request.send().await.map_err(|e| format!("تعذر تنزيل النموذج: {e}. الجزء الذي تم تنزيله محفوظ ويمكن استكماله بالمحاولة التالية."))?;
+
+        let append = if received > 0 && response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+            let range = response.headers().get(reqwest::header::CONTENT_RANGE)
+                .and_then(|value| value.to_str().ok())
+                .and_then(content_range_start);
+            if range != Some(received) {
+                return Err("خادم النماذج أعاد نطاقًا لا يطابق الجزء المحفوظ؛ لم نضم أي بيانات غير متحققة.".into());
+            }
+            true
+        } else if response.status() == reqwest::StatusCode::OK {
+            // Server ignored Range; safely restart this attempt from byte zero.
+            received = 0;
+            false
+        } else if received == 0 && response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+            let range = response.headers().get(reqwest::header::CONTENT_RANGE)
+                .and_then(|value| value.to_str().ok())
+                .and_then(content_range_start);
+            if range != Some(0) {
+                return Err("خادم النماذج أعاد نطاق تنزيل غير متوقع.".into());
+            }
+            false
+        } else {
+            return Err(format!("خادم النماذج رفض استكمال التنزيل وأعاد الحالة {}. أعد المحاولة.", response.status()));
+        };
+
+        let mut options = tokio::fs::OpenOptions::new();
+        options.create(true).write(true);
+        if append { options.append(true); } else { options.truncate(true); }
+        let mut file = options.open(&temp).await.map_err(|e| format!("تعذر فتح ملف النموذج المؤقت: {e}"))?;
+
+        while let Some(chunk) = response.chunk().await.map_err(|e| format!("انقطع تنزيل النموذج: {e}. الجزء المكتمل محفوظ للاستكمال."))? {
+            received += chunk.len() as u64;
+            if received > model.bytes {
+                return Err("حجم التنزيل تجاوز الحجم المتوقع؛ أوقفنا العملية ولم نعتمد الملف.".into());
+            }
+            file.write_all(&chunk).await.map_err(|e| format!("تعذرت كتابة جزء النموذج: {e}. يمكن استكمال التنزيل بالمحاولة التالية."))?;
+            let pct = ((received as f64 / model.bytes as f64) * 100.0).floor() as u8;
+            let _ = app.emit("model-download-progress", serde_json::json!({"id":id,"percent":pct,"received":received,"total":model.bytes}));
+        }
+        file.flush().await.map_err(|e| e.to_string())?;
+        file.sync_all().await.map_err(|e| e.to_string())?;
     }
-    if final_path.exists() { tokio::fs::remove_file(&final_path).await.map_err(|e| e.to_string())?; }
-    tokio::fs::rename(&temp, &final_path).await.map_err(|e| e.to_string())?;
-    let mut source = fs::File::open(&final_path).map_err(|e| e.to_string())?;
+
+    let actual = temp.metadata().map_err(|e| format!("ملف التنزيل غير موجود: {e}"))?.len();
+    if actual != model.bytes {
+        return Err(format!("التنزيل غير مكتمل: {actual} من {} بايت. الجزء الحالي محفوظ؛ اضغط إعادة المحاولة لاستكماله.", model.bytes));
+    }
+
+    // Verify the complete temporary file before replacing the active model.
+    let mut source = fs::File::open(&temp).map_err(|e| e.to_string())?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 1024 * 1024];
     loop {
@@ -406,13 +442,17 @@ async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
         hasher.update(&buffer[..n]);
     }
     let digest = hex::encode(hasher.finalize());
+    drop(source);
     if let Some(expected) = model.sha256 {
         if digest != expected {
-            let _ = fs::remove_file(&final_path);
-            return Err("فشل التحقق من SHA-256 للنموذج؛ تم حذف الملف غير المطابق".into());
+            let _ = fs::remove_file(&temp);
+            return Err("فشل التحقق من SHA-256 للنموذج؛ حُذف التنزيل غير المطابق. ابدأ تنزيلًا جديدًا.".into());
         }
     }
-    let mut conn = db(&app)?;
+
+    if final_path.exists() { tokio::fs::remove_file(&final_path).await.map_err(|e| e.to_string())?; }
+    tokio::fs::rename(&temp, &final_path).await.map_err(|e| e.to_string())?;
+    let conn = db(&app)?;
     conn.execute("INSERT OR REPLACE INTO model_registry(id,file_name,bytes,sha256,revision) VALUES(?1,?2,?3,?4,?5)",
         params![model.id, model.filename, model.bytes, digest, model.revision]).map_err(|e| e.to_string())?;
     Ok(())
@@ -2271,11 +2311,11 @@ mod model_artifact_tests {
     use super::model_size_valid;
 
     #[test]
-    fn accepts_only_the_expected_small_model_size_band() {
-        assert!(model_size_valid(397_807_936, 397_000_000));
-        assert!(model_size_valid(390_000_000, 397_000_000));
-        assert!(!model_size_valid(380_000_000, 397_000_000));
-        assert!(!model_size_valid(410_000_001, 397_000_000));
+    fn accepts_only_the_exact_pinned_model_size() {
+        assert!(model_size_valid(396_704_672, 396_704_672));
+        assert!(!model_size_valid(390_000_000, 396_704_672));
+        assert!(!model_size_valid(396_704_671, 396_704_672));
+        assert!(!model_size_valid(396_704_673, 396_704_672));
     }
 }
 
@@ -2331,3 +2371,25 @@ mod computer_access_tests {
 }
 
 
+
+
+#[cfg(test)]
+mod model_download_tests {
+    use super::{content_range_start, model_size_valid};
+
+    #[test]
+    fn parses_http_content_range_start_offset() {
+        assert_eq!(content_range_start("bytes 128-255/1024"), Some(128));
+        assert_eq!(content_range_start("bytes 0-255/1024"), Some(0));
+        assert_eq!(content_range_start("bytes */1024"), None);
+        assert_eq!(content_range_start("items 128-255/1024"), None);
+        assert_eq!(content_range_start("bytes invalid/1024"), None);
+    }
+
+    #[test]
+    fn requires_exact_model_file_size() {
+        assert!(model_size_valid(396_704_672, 396_704_672));
+        assert!(!model_size_valid(396_704_671, 396_704_672));
+        assert!(!model_size_valid(396_704_673, 396_704_672));
+    }
+}

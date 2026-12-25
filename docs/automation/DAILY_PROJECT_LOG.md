@@ -413,3 +413,127 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 - **مكتمل:** لا؛ الإصدار والقبول الميداني غير مكتملين.
 - **متاح للتنزيل:** لا يوجد Artifact جديد مثبت لهذا commit حتى وقت كتابة هذا الإدخال.
 - **ما أحتاجه من المستخدم:** لا شيء حاليًا.
+
+## 2026-12-23 — فصل نموذج Qwen عن مثبت Windows
+
+### طلب المستخدم
+عدم تنزيل التطبيق مع النموذج المحلي في ملف واحد بسبب بطء/محدودية الإنترنت؛ المطلوب مثبت أصغر وتنزيل النموذج مرة واحدة بشكل مستقل.
+
+### فحص ما قبل التغيير
+- تمت قراءة AbanoubAI_Master_Project.md من Library ومراجعة PR #57 والفرع الحالي قبل التعديل.
+- الكود كان يحتوي بالفعل على list_models وdownload_model وواجهة زر تنزيل ونسبة تقدم؛ لذلك لم نكرر مدير النماذج.
+- سبب تضخم المثبت كان إعداد Tauri الذي يضم binaries/models/ وخطوة Windows workflow التي تنزّل Qwen إلى هذا المجلد قبل بناء المثبت.
+- seed_offline_assets كان ينسخ النموذج المضمّن إلى مجلد بيانات التطبيق عند التشغيل الأول.
+
+### ما نُفذ على فرع عمل جديد
+- الفرع: feat/separate-model-download-20261223.
+- إزالة binaries/models/ من موارد Tauri المعبأة؛ يبقى محرك llama-server.exe ضمن التطبيق.
+- إيقاف نسخ/تهيئة نموذج المحادثة من موارد المثبت عند بدء التطبيق؛ سيظل النموذج في مجلد بيانات المستخدم بعد تنزيله من داخل الواجهة.
+- تعديل Windows CI ليجلب Qwen إلى مجلد مؤقت خاص بالاختبار على runner فقط، ويشغّل smoke test منه، دون وضعه في موارد المثبت.
+- الإبقاء على مدير النماذج الحالي وزر التنزيل الموجودين بالفعل، بما في ذلك تحقق SHA-256.
+- لا تغيير في اختيار Qwen أو عنوان/نسخة النموذج أو قواعد البيانات.
+
+### الملفات المعدلة
+- desktop-app/tauri.conf.json
+- desktop-app/src/main.rs
+- .github/workflows/windows-desktop.yml
+- هذا السجل.
+
+### الحالة والاختبارات
+- منفذ: التغييرات الثلاثة في commits على فرع العمل؛ آخر commit معروف وقت كتابة السجل: 30a785f46c817f28cc1d7f79b19c77c4af39b582.
+- لم يُختبر بعد: Windows CI بعد التغيير، حجم المثبت الجديد، التثبيت النظيف، تنزيل النموذج من داخل التطبيق، والتحقق من تشغيله بعد إعادة فتح التطبيق.
+- حد مهم في وقت الإدخال الأصلي، تم تجاوزه لاحقًا: أضيف دعم استكمال HTTP Range في الإدخال اللاحق أدناه، لكن التحقق عبر قطع اتصال فعلي ما زال مطلوبًا.
+- غير منفذ: لم يتم دمج PR، ولم يتم النشر أو إنشاء Release، ولم تتغير main.
+- الخطوة التالية: مراجعة diff ثم فتح Draft PR وتشغيل Windows CI؛ بعد نجاحه نقارن حجم المثبت قبل/بعد ونفحص artifact الناتج.
+- تصحيح إضافي في واجهة أول تشغيل: تحديث الاسم الظاهر من Qwen2.5 القديم إلى Qwen3 0.6B الفعلي، وتعديل الحجم التقريبي إلى 397 MB. مسار المحادثة لم يتغير: بعد اكتمال download_model، تُفعّل الواجهة صندوق الكتابة والإرسال، ثم chat_local يستدعي Qwen المحلي عبر llama-server ويحفظ المحادثة محليًا.
+- تحقق قراءة الكود: `setReady(true)` يخفي بطاقة الإعداد ويُفعّل prompt/send؛ معالج composer يرسل إلى `chat_local`، و`chat_local` يشغّل/يتصل بـ Qwen المحلي. هذا تحقق static/read-back وليس اختبار محادثة داخل Windows installer الجديد.
+- استكمال 2026-12-23: تم تحديث `desktop-app/README_AR.md` لإزالة الوصف القديم الذي يقول إن النموذج مضمن في المثبت، وشرح تنزيله عند أول تشغيل.
+- أضيفت خطوة CI صريحة `Verify Qwen is excluded from installer inputs` تتحقق من إعداد موارد Tauri ومن عدم وجود ملف GGUF في مجلد staging قبل بناء NSIS.
+- أضيفت لاحقًا آلية HTTP Range لاستكمال التنزيل، موثقة في القسم التالي.
+### استكمال تنزيل النموذج للاتصال غير المستقر — 2026-12-23
+- أضيف دعم HTTP Range لتنزيل Qwen: يحفظ التطبيق ملف .download الجزئي، ويطلب النطاق من آخر بايت مكتمل عند إعادة المحاولة إذا أعاد الخادم 206 مع Content-Range مطابق.
+- إذا تجاهل الخادم Range وأعاد 200، يُعاد الطلب من البداية بدل دمج بيانات غير مؤكدة. لا يُنقل الملف إلى مجلد النماذج إلا بعد التحقق من الحجم الدقيق `396704672` بايت وبصمة SHA-256 المتوقعة.
+- تم ضبط الحجم المتوقع في manifest إلى القيمة الفعلية المثبتة في CI، وتحويل فحص حجم النموذج إلى تطابق دقيق، وإضافة unit tests لقراءة Content-Range والحجم.
+- ملاحظة: استكمال النقل يعتمد على دعم خادم Hugging Face لطلبات Range؛ لم يُختبر بعد عمليًا عبر انقطاع اتصال حقيقي. الاختبار سيجري عبر Windows CI لوظائف Rust ثم قبول ميداني عند توفر المثبت.
+- commits ذات الصلة: `9a51b09d05f67a84fce4c7cc73b6c8d945dda474` و`f6b428d1c8d347e2adc7ca81d49f6551e9da5bad`.
+### تصحيح الاختبار القديم قبل إعادة التحقق — 2026-12-23
+- خلال مراجعة diff قبل إعلان نجاح CI، وُجد اختبار قديم في `model_artifact_tests` ما زال يختبر نطاق الحجم التقريبي 390–410 MB. بعد تثبيت الحجم exact إلى 396704672 بايت، كان الاختبار القديم سيفشل.
+- تم تحديث الاختبار ليقبل الحجم الدقيق فقط ويرفض القيم الأعلى/الأدنى ببايت واحد، مع الإبقاء على اختبارات Content-Range.
+- Commit: `9d9c5bddeb6192c6f2756b7563a57997a320c94d`.
+- التشغيلات السابقة أُلغيت بسبب دفع commits أحدث على نفس الفرع مع concurrency cancel-in-progress؛ لذلك لا تُحتسب تلك التشغيلات كفشل اختبارات كود، ولا كنجاح. مطلوب Windows CI واحد على أحدث head.
+
+## تحقق مستقل — 2026-12-24
+
+### الحالة الفعلية على GitHub
+- تمت قراءة سجل هذا الفرع ومرجع Master من مكتبة المستخدم قبل الفحص.
+- فرع العمل: `feat/separate-model-download-20261223`؛ آخر commit موثق في السجل: `c817062d92462ffba66e6dc46bc3444935ddcfd9`.
+- PR #58 ما زال مسار التغيير الجاري؛ لا توجد مراجعات أو review threads مسجلة في فحص 2026-12-24.
+- Windows workflow run [51367087012](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/51367087012) مرتبط بالـ head المذكور، واكتمل Success. Windows job: `158702032488`.
+- خطوات CI التي ظهرت Success: بناء llama-server، تجهيز CPU runtime، تنزيل Qwen إلى مجلد CI مؤقت، smoke test لمحادثة Qwen، بناء الواجهة، Rust tests، فحص استبعاد GGUF من موارد المثبت، بناء NSIS ورفع Artifact. خطوة نشر Release كانت Skipped.
+- Artifact `17678885819` رُفع بحجم `6,466,645` بايت، وSHA-256 للأرشيف `e1c718b13b7ace736dea8e1054d1c8a48ca3a3d7ae2bfe4ac2111e8415c6c37d`. هو Actions artifact مؤقت وليس Release دائمًا.
+- لم يتغير main ولم يحدث merge أو Release.
+
+### مراجعة الكود — نتيجة جديدة تستحق الإصلاح
+- في `desktop-app/src/main.rs`، كل من `list_models` و`download_model` يعتبران الملف المحلي صالحًا إذا طابق الحجم الدقيق فقط. وبالتحديد، `download_model` يرجع نجاحًا مبكرًا عندما يكون حجم `final_path` مساويًا للحجم المتوقع، قبل فحص SHA-256.
+- لذلك يمكن لملف GGUF تالف أو معدل محليًا مع الاحتفاظ بالحجم نفسه أن يظهر على أنه Downloaded، وأن يتجاوز مسار التحقق من SHA-256. هذا لا يثبت وجود استغلال، لكنه فجوة سلامة/تكامل فعلية في التحقق من ملف النموذج المحلي.
+- السبب الجذري: التحقق المشفر SHA-256 مطبق على ملف `.download` المكتمل فقط، وليس على الملف النهائي الموجود مسبقًا؛ وحالة الواجهة تعتمد على الحجم وحده.
+- لم أعدل الكود في هذا التشغيل لأن الحل الصحيح يجب أن يحافظ على سرعة بدء التطبيق ولا يقرأ 396.7 MB من القرص عند كل تهيئة للواجهة. الإصلاح المقترح: فصل حالة "موجود بالحجم" عن "تم التحقق"، والتحقق من SHA-256 عند طلب تشغيل النموذج أو عبر cache تحقق مرتبط ببيانات الملف، ثم عرض إعادة تنزيل واضحة عند الفشل. أضف regression test لملف بنفس الحجم وبصمة خاطئة، واختبر إعادة تنزيله دون overwrite غير آمن.
+
+### CI maintenance
+- سجلات Windows job تُظهر تحذير Node 20 على `actions/checkout@v4`, `actions/setup-node@v4`, `actions/upload-artifact@v4`, `actions/cache@v4` و`ilammy/msvc-dev-cmd@v1`. لم يفشل البناء؛ التحذير صيانة مستقبلية وليس سبب فشل حالي.
+- GitHub أعلن إزالة Node 20 من Actions runners في 23 سبتمبر 2026. الإصدارات الرسمية الأحدث التي ظهرت في بحث 24 ديسمبر: checkout@v7 وsetup-node@v7 وupload-artifact@v7؛ يلزم التحقق من cache وmsvc action قبل ترقية منفصلة.
+- مصادر: https://blog.github.com/changelog/2026-09-23-node-20-is-no-longer-available-in-github-actions/ ؛ https://github.com/actions/setup-node/releases ؛ https://github.com/actions/upload-artifact/releases.
+
+### الحالة والتصنيف
+- منفذ: فصل النموذج عن المثبت، تدفق التنزيل الجزئي، التحقق من SHA-256 للملف المكتمل حديثًا، وخط CI الذي يثبت استبعاد GGUF من موارد المثبت.
+- مختبر: Windows CI على GitHub Actions في run `51367087012`؛ لا أضيف عدد اختبارات Rust هنا دون استخراج ملخص الاختبار من السجل النصي الكامل.
+- غير مختبر / BLOCKED: التثبيت النظيف، تشغيل Offline بعد إعادة التشغيل، قطع اتصال حقيقي أثناء التنزيل، صحة ملف نموذج محلي موجود مسبقًا بنفس الحجم، RTL end-to-end، وقياسات RAM/زمن بدء النموذج على HP EliteBook 840 G1.
+- لم يتم تغيير الكود أو تشغيل اختبارات جديدة في هذا التحقق؛ هذا تحديث سجل مبني على قراءة GitHub وCI.
+- الخطوة التالية: إصلاح تحقق سلامة الملف المحلي مع اختبار regression، ثم ترقية Actions التي لا تزال تستدعي Node 20 بعد التحقق من إصداراتها الرسمية.
+- لا يحتاج المستخدم إلى إجراء أو Plugin حاليًا.
+
+
+## تحقق مستقل — 2026-12-25
+
+### فحص المرجع والمستودع
+- تمت قراءة ملف AbanoubAI_Master_Project.md من مكتبة المستخدم (آخر تعديل ظاهر في Library: 2026-12-23؛ آخر قسم حالة داخل الملف: 2026-12-23) وقراءة أحدث DAILY_PROJECT_LOG.md من فرع `feat/separate-model-download-20261223` قبل أي قرار.
+- النطاق الفعال لم يتغير: Windows Offline-first، شاشة شات رئيسية، Qwen محلي واحد، حفظ المحادثات، ووكيل Windows آمن قابل للاستئناف.
+- المستودع default branch هو `main`. لم تحدث كتابة على `main`.
+- PR #58 ما زال Open / Draft / Unmerged، وPR #57 ما زال Open / Draft / Unmerged. لم تُسجل Reviews أو Review Threads على PR #58 أو #57 في هذا الفحص.
+- ظهرت الفروع `feat/separate-model-download-20261223` و`fix/agent-file-intent-recovery-20261224`. فحص blob `desktop-app/src/main.rs` على الفرعين أعاد SHA نفسه `ddfc4f88a2ce2ef4aa5961461e5370e1d0c386c7`؛ لم يظهر في الفرع الثاني تنفيذ durable file intent أو source/destination fingerprints، ولم يظهر PR مفتوح مرتبط به. لذلك لا يُحسب اسم الفرع كتنفيذ أو اختبار.
+
+### CI وسجلات الاختبار
+- PR #58 مرتبط بـ Windows workflow run [51367087012](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/51367087012)، وحالته Completed / Success؛ Windows job ID: `158702032488`.
+- راجعت سجل job الكامل (437,359 حرفًا) ونتائج الخطوات: llama-server build، CPU runtime staging، Qwen temporary smoke-test download، local Qwen inference، frontend build، Rust tests، فحص استبعاد GGUF من مدخلات المثبت، NSIS build وArtifact upload كلها Success. Release publishing Skipped.
+- ملخص Rust الفعلي في السجل: `13 passed; 0 failed`.
+- تحذير Node 20 في السجل ليس فشلًا في البناء: ظهر على `actions/cache@v4`, `actions/checkout@v4`, `actions/setup-node@v4`, `actions/upload-artifact@v4` و`ilammy/msvc-dev-cmd@v1`.
+- ظهرت أيضًا تحذيرات غير مانعة: Rust dead-code، تبعية `serde v1.0.229` و`serde_derive v1.0.229` و`serde_core v1.0.229` موسومة yanked في Cargo.lock، وتحذيرات CMake/MSVC داخل llama.cpp. لا يوجد دليل في هذا التشغيل على أنها سببت فشلًا؛ لا تُحدّث lockfile أو llama.cpp دون تغيير مبرر واختبار.
+- لا يوجد workflow run مرتبط بالفرع `fix/agent-file-intent-recovery-20261224` في الاستعلام الحالي.
+
+### مراجعة سلامة نموذج Qwen
+- أعيد تأكيد السبب الجذري في `desktop-app/src/main.rs`: `list_models` يصنف الملف كمنزّل حسب تطابق الحجم فقط؛ `download_model` يرجع نجاحًا مبكرًا عند تطابق الحجم قبل SHA-256؛ و`ensure_server` يسمح بتشغيل الملف اعتمادًا على الحجم فقط. بالتالي ملف GGUF تالف بنفس الحجم قد يُعرض كجاهز وقد يصل إلى llama-server دون فحص بصمته.
+- التحقق من SHA-256 موجود لملف `.download` بعد اكتمال التنزيل، لكنه لا يغطي الملف النهائي الموجود مسبقًا. هذا خلل سلامة/تكامل؛ لم يظهر دليل على استغلال فعلي.
+- لم أغير الكود في هذا التشغيل: الإصلاح يحتاج فصل حالة الملف الموجود عن الملف المتحقق، ومسار إعادة تنزيل غير هدّام، واختبارات temp-file لملف صحيح وملف بنفس الحجم ببصمة خاطئة، ثم Windows CI. لا ينبغي إجراء hash بحجم 396.7 MB عند كل تحديث UI؛ يلزم تصميم تحقق عند الاستخدام أو cache موثوق مع إعادة تحقق قبل تشغيل المحرك.
+
+### صيانة GitHub Actions — تحقق ويب بتاريخ 2026-12-25
+- GitHub أعلن أن Node.js 20 لم يعد متاحًا على runners منذ 23 سبتمبر 2026؛ السجل الحالي يثبت أن البناء ما زال ينجح بعد فرض Node 24، لكن الإصدارات القديمة تحتاج ترقية.
+- المراجع الرسمية الحالية التي ظهرت في البحث: `actions/checkout@v7.0.1`، `actions/setup-node@v7`، `actions/cache@v5`، و`actions/upload-artifact@v7.0.2`. يجب التحقق من متطلبات runner وسلوك كل major ثم اختبارها في تغيير مستقل.
+- `ilammy/msvc-dev-cmd@v1` ما زال يظهر في تحذير Node 20؛ صفحة الإصدارات تعرض v1.13.0 كإصدار حالي لكنه مبني على Node 20، كما ظهر PR upstream #104 لترحيله إلى Node 24 دون إثبات دمجه. لا ترفع هذا الاعتماد إلى نسخة غير منشورة أو غير مثبتة.
+- المصادر: [GitHub Node 20 removal](https://blog.github.com/changelog/2026-09-23-node-20-is-no-longer-available-in-github-actions/)، [checkout releases](https://github.com/actions/checkout/releases)، [setup-node README](https://github.com/actions/setup-node/blob/main/README.md)، [cache README](https://github.com/actions/cache)، [upload-artifact releases](https://github.com/actions/upload-artifact/releases)، [msvc-dev-cmd releases](https://github.com/ilammy/msvc-dev-cmd/releases)، [upstream Node 24 migration PR](https://github.com/ilammy/msvc-dev-cmd/pull/104).
+
+### ما لم يُختبر / BLOCKED
+- لا يوجد clean install أو offline restart acceptance على جهاز HP الفعلي.
+- لا توجد قياسات RAM أو startup/token throughput على HP EliteBook 840 G1.
+- RTL end-to-end لم يُختبر داخل Windows runtime.
+- لم يُختبر تنزيل Qwen مع قطع اتصال فعلي أو fault injection.
+- لم يُختبر ملف نموذج محلي بنفس الحجم وبصمة خاطئة عبر التطبيق.
+- durable intent وfingerprint-based idempotent recovery وcrash fault-injection ما زالت غير منفذة؛ PR #57 هو mitigation محافظ يمنع replay غير المؤكد فقط.
+
+### الحالة
+- **منفذ:** تحديث توثيق المراجعة المستقلة في سجل اليوم على فرع PR #58 فقط.
+- **مختبر:** PR #58 Windows CI؛ 13 Rust tests؛ local Qwen smoke inference؛ NSIS build وArtifact upload.
+- **مقترح:** إصلاح تحقق سلامة Qwen؛ ترقية Actions المتوافقة مع Node 24 في تغيير منفصل؛ تصميم durable file intent واختبارات crash recovery.
+- **مكتمل:** لا يوجد قبول منتج نهائي أو Release دائم.
+- **متاح للتنزيل:** Artifact #17678885819 مؤقت من run #51367087012؛ لا يُعامل كـ Release.
+- **ما أحتاجه من المستخدم:** لا شيء حاليًا.
+- لا merge، لا Release، لا production deployment، ولا تغيير على `main`.

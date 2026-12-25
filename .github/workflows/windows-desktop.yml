@@ -60,10 +60,10 @@ jobs:
           if (-not $exe) { throw "llama-server.exe was not produced" }
           Copy-Item $exe.FullName desktop-app/binaries/llama-server.exe -Force
           if ((Get-Item desktop-app/binaries/llama-server.exe).Length -lt 1000000) { throw "llama-server.exe is incomplete" }
-      - name: Bundle the single Qwen local model
+      - name: Download Qwen to CI temp directory for smoke test only
         shell: pwsh
         run: |
-          $target = 'desktop-app/binaries/models'
+          $target = Join-Path $env:RUNNER_TEMP 'abanoubai-model-smoke'
           New-Item -ItemType Directory -Force $target | Out-Null
           $file = 'Qwen3-0.6B-Q4_K_M.gguf'
           $url = 'https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/060ae942940c11394cfb1a7313ddcb92c2c4db11/' + $file + '?download=true'
@@ -72,11 +72,11 @@ jobs:
           if ($size -lt 390000000 -or $size -gt 410000000) { throw "Qwen3 model size outside expected range: $size" }
           $sha = (Get-FileHash -Algorithm SHA256 (Join-Path $target $file)).Hash.ToLowerInvariant()
           if ($sha -ne "dd4750858c52f1c040e9ff4f54ba9365e11e8e81021abffd9b9c02646cf334d7") { throw "Qwen3 SHA-256 mismatch: $sha" }
-          Write-Host "PASS bundled Unsloth Qwen3 0.6B model ($size bytes; SHA-256 verified)"
+          Write-Host "PASS Qwen smoke-test model staged outside installer ($size bytes; SHA-256 verified)"
       - name: Smoke-test one local Qwen conversation
         shell: pwsh
         run: |
-          $model = 'desktop-app/binaries/models/Qwen3-0.6B-Q4_K_M.gguf'
+          $model = Join-Path $env:RUNNER_TEMP 'abanoubai-model-smoke/Qwen3-0.6B-Q4_K_M.gguf'
           $server = Start-Process -FilePath 'desktop-app/binaries/llama-server.exe' -ArgumentList @('--model',$model,'--host','127.0.0.1','--port','39281','--ctx-size','1024','--threads','2','--n-gpu-layers','0','--jinja','--no-webui') -PassThru -WindowStyle Hidden
           try {
             $ready = $false
@@ -123,8 +123,37 @@ jobs:
       - name: Run desktop Rust unit tests
         working-directory: desktop-app
         run: cargo test
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+      - name: Cache Rust-installed Tauri CLI
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\.cargo\bin\cargo-tauri.exe
+            ~\.cargo\registry\index
+            ~\.cargo\registry\cache
+            ~\.cargo\registry\src
+            ~\.cargo\git\db
+          key: ${{ runner.os }}-tauri-cli-v2
+      - name: Install Tauri CLI when not cached
+        shell: pwsh
+        run: |
+          $tauriCli = Join-Path $env:USERPROFILE '.cargo\bin\cargo-tauri.exe'
+          if (-not (Test-Path $tauriCli)) {
+            cargo install tauri-cli --version "^2" --locked
+          } else {
+            Write-Host "Using cached Tauri CLI: $tauriCli"
+          }
+      - name: Verify Qwen is excluded from installer inputs
+        shell: pwsh
+        run: |
+          $config = Get-Content 'desktop-app/tauri.conf.json' -Raw | ConvertFrom-Json
+          $resources = @($config.bundle.resources)
+          if ($resources -contains 'binaries/models/' -or $resources -contains 'binaries/models') {
+            throw 'Qwen model directory must not be bundled in the Windows installer'
+          }
+          if (Test-Path 'desktop-app/binaries/models/Qwen3-0.6B-Q4_K_M.gguf') {
+            throw 'Qwen model unexpectedly exists in the installer staging directory'
+          }
+          Write-Host "PASS: Qwen is excluded from Tauri resources; only the runtime is packaged."
       - name: Build compact Windows NSIS installer
         working-directory: desktop-app
         run: cargo tauri build --bundles nsis

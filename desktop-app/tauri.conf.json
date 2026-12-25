@@ -30,8 +30,7 @@
       "nsis"
     ],
     "resources": [
-      "binaries/llama-server.exe",
-      "binaries/models/"
+      "binaries/llama-server.exe"
     ],
     "windows": {
       "nsis": {
