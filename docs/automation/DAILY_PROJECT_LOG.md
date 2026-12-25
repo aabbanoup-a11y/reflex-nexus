@@ -491,3 +491,49 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 - لم يتم تغيير الكود أو تشغيل اختبارات جديدة في هذا التحقق؛ هذا تحديث سجل مبني على قراءة GitHub وCI.
 - الخطوة التالية: إصلاح تحقق سلامة الملف المحلي مع اختبار regression، ثم ترقية Actions التي لا تزال تستدعي Node 20 بعد التحقق من إصداراتها الرسمية.
 - لا يحتاج المستخدم إلى إجراء أو Plugin حاليًا.
+
+
+## تحقق مستقل — 2026-12-25
+
+### فحص المرجع والمستودع
+- تمت قراءة ملف AbanoubAI_Master_Project.md من مكتبة المستخدم (آخر تعديل ظاهر في Library: 2026-12-23؛ آخر قسم حالة داخل الملف: 2026-12-23) وقراءة أحدث DAILY_PROJECT_LOG.md من فرع `feat/separate-model-download-20261223` قبل أي قرار.
+- النطاق الفعال لم يتغير: Windows Offline-first، شاشة شات رئيسية، Qwen محلي واحد، حفظ المحادثات، ووكيل Windows آمن قابل للاستئناف.
+- المستودع default branch هو `main`. لم تحدث كتابة على `main`.
+- PR #58 ما زال Open / Draft / Unmerged، وPR #57 ما زال Open / Draft / Unmerged. لم تُسجل Reviews أو Review Threads على PR #58 أو #57 في هذا الفحص.
+- ظهرت الفروع `feat/separate-model-download-20261223` و`fix/agent-file-intent-recovery-20261224`. فحص blob `desktop-app/src/main.rs` على الفرعين أعاد SHA نفسه `ddfc4f88a2ce2ef4aa5961461e5370e1d0c386c7`؛ لم يظهر في الفرع الثاني تنفيذ durable file intent أو source/destination fingerprints، ولم يظهر PR مفتوح مرتبط به. لذلك لا يُحسب اسم الفرع كتنفيذ أو اختبار.
+
+### CI وسجلات الاختبار
+- PR #58 مرتبط بـ Windows workflow run [51367087012](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/51367087012)، وحالته Completed / Success؛ Windows job ID: `158702032488`.
+- راجعت سجل job الكامل (437,359 حرفًا) ونتائج الخطوات: llama-server build، CPU runtime staging، Qwen temporary smoke-test download، local Qwen inference، frontend build، Rust tests، فحص استبعاد GGUF من مدخلات المثبت، NSIS build وArtifact upload كلها Success. Release publishing Skipped.
+- ملخص Rust الفعلي في السجل: `13 passed; 0 failed`.
+- تحذير Node 20 في السجل ليس فشلًا في البناء: ظهر على `actions/cache@v4`, `actions/checkout@v4`, `actions/setup-node@v4`, `actions/upload-artifact@v4` و`ilammy/msvc-dev-cmd@v1`.
+- ظهرت أيضًا تحذيرات غير مانعة: Rust dead-code، تبعية `serde v1.0.229` و`serde_derive v1.0.229` و`serde_core v1.0.229` موسومة yanked في Cargo.lock، وتحذيرات CMake/MSVC داخل llama.cpp. لا يوجد دليل في هذا التشغيل على أنها سببت فشلًا؛ لا تُحدّث lockfile أو llama.cpp دون تغيير مبرر واختبار.
+- لا يوجد workflow run مرتبط بالفرع `fix/agent-file-intent-recovery-20261224` في الاستعلام الحالي.
+
+### مراجعة سلامة نموذج Qwen
+- أعيد تأكيد السبب الجذري في `desktop-app/src/main.rs`: `list_models` يصنف الملف كمنزّل حسب تطابق الحجم فقط؛ `download_model` يرجع نجاحًا مبكرًا عند تطابق الحجم قبل SHA-256؛ و`ensure_server` يسمح بتشغيل الملف اعتمادًا على الحجم فقط. بالتالي ملف GGUF تالف بنفس الحجم قد يُعرض كجاهز وقد يصل إلى llama-server دون فحص بصمته.
+- التحقق من SHA-256 موجود لملف `.download` بعد اكتمال التنزيل، لكنه لا يغطي الملف النهائي الموجود مسبقًا. هذا خلل سلامة/تكامل؛ لم يظهر دليل على استغلال فعلي.
+- لم أغير الكود في هذا التشغيل: الإصلاح يحتاج فصل حالة الملف الموجود عن الملف المتحقق، ومسار إعادة تنزيل غير هدّام، واختبارات temp-file لملف صحيح وملف بنفس الحجم ببصمة خاطئة، ثم Windows CI. لا ينبغي إجراء hash بحجم 396.7 MB عند كل تحديث UI؛ يلزم تصميم تحقق عند الاستخدام أو cache موثوق مع إعادة تحقق قبل تشغيل المحرك.
+
+### صيانة GitHub Actions — تحقق ويب بتاريخ 2026-12-25
+- GitHub أعلن أن Node.js 20 لم يعد متاحًا على runners منذ 23 سبتمبر 2026؛ السجل الحالي يثبت أن البناء ما زال ينجح بعد فرض Node 24، لكن الإصدارات القديمة تحتاج ترقية.
+- المراجع الرسمية الحالية التي ظهرت في البحث: `actions/checkout@v7.0.1`، `actions/setup-node@v7`، `actions/cache@v5`، و`actions/upload-artifact@v7.0.2`. يجب التحقق من متطلبات runner وسلوك كل major ثم اختبارها في تغيير مستقل.
+- `ilammy/msvc-dev-cmd@v1` ما زال يظهر في تحذير Node 20؛ صفحة الإصدارات تعرض v1.13.0 كإصدار حالي لكنه مبني على Node 20، كما ظهر PR upstream #104 لترحيله إلى Node 24 دون إثبات دمجه. لا ترفع هذا الاعتماد إلى نسخة غير منشورة أو غير مثبتة.
+- المصادر: [GitHub Node 20 removal](https://blog.github.com/changelog/2026-09-23-node-20-is-no-longer-available-in-github-actions/)، [checkout releases](https://github.com/actions/checkout/releases)، [setup-node README](https://github.com/actions/setup-node/blob/main/README.md)، [cache README](https://github.com/actions/cache)، [upload-artifact releases](https://github.com/actions/upload-artifact/releases)، [msvc-dev-cmd releases](https://github.com/ilammy/msvc-dev-cmd/releases)، [upstream Node 24 migration PR](https://github.com/ilammy/msvc-dev-cmd/pull/104).
+
+### ما لم يُختبر / BLOCKED
+- لا يوجد clean install أو offline restart acceptance على جهاز HP الفعلي.
+- لا توجد قياسات RAM أو startup/token throughput على HP EliteBook 840 G1.
+- RTL end-to-end لم يُختبر داخل Windows runtime.
+- لم يُختبر تنزيل Qwen مع قطع اتصال فعلي أو fault injection.
+- لم يُختبر ملف نموذج محلي بنفس الحجم وبصمة خاطئة عبر التطبيق.
+- durable intent وfingerprint-based idempotent recovery وcrash fault-injection ما زالت غير منفذة؛ PR #57 هو mitigation محافظ يمنع replay غير المؤكد فقط.
+
+### الحالة
+- **منفذ:** تحديث توثيق المراجعة المستقلة في سجل اليوم على فرع PR #58 فقط.
+- **مختبر:** PR #58 Windows CI؛ 13 Rust tests؛ local Qwen smoke inference؛ NSIS build وArtifact upload.
+- **مقترح:** إصلاح تحقق سلامة Qwen؛ ترقية Actions المتوافقة مع Node 24 في تغيير منفصل؛ تصميم durable file intent واختبارات crash recovery.
+- **مكتمل:** لا يوجد قبول منتج نهائي أو Release دائم.
+- **متاح للتنزيل:** Artifact #17678885819 مؤقت من run #51367087012؛ لا يُعامل كـ Release.
+- **ما أحتاجه من المستخدم:** لا شيء حاليًا.
+- لا merge، لا Release، لا production deployment، ولا تغيير على `main`.
