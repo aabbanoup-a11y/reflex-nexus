@@ -537,3 +537,48 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 - **متاح للتنزيل:** Artifact #17678885819 مؤقت من run #51367087012؛ لا يُعامل كـ Release.
 - **ما أحتاجه من المستخدم:** لا شيء حاليًا.
 - لا merge، لا Release، لا production deployment، ولا تغيير على `main`.
+
+
+## تحقق مستقل وتنفيذ — 2026-12-26
+
+### فحص المرجع والحالة الحالية
+- تمت قراءة ملف AbanoubAI_Master_Project.md من Library (آخر حالة موثقة داخله 23 ديسمبر) وقراءة هذا السجل من فرع PR #58 قبل أي تعديل.
+- النطاق الفعال لم يتغير: تطبيق Windows Offline-first، شات رئيسي، Qwen محلي واحد، محادثات محفوظة، ووكيل Windows آمن قابل للاستئناف.
+- PR #58 ما زال Open / Draft / Unmerged، head قبل هذا التغيير c6b637dbc8e2bf1892545bd7b0f06670bfcc7879، والفرع feat/separate-model-download-20261223.
+- PR #57 ما زال Open / Draft / Unmerged، ويمنع replay العمياني لعمليات الملفات غير المؤكدة فقط؛ لا يثبت durable intent أو fingerprint recovery.
+- PR #58 لا يحتوي مراجعات أو review threads مسجلة وقت الفحص.
+
+### CI حديث تم التحقق منه
+- Windows run 51826508171 على commit c6b637dbc8e2bf1892545bd7b0f06670bfcc7879: Completed / Success. Windows job 160225222095 نجح في بناء llama-server، CPU runtime staging، تنزيل Qwen مؤقتًا لاختبار CI، local inference smoke test، frontend build، Rust tests، NSIS build ورفع artifact. Release step Skipped.
+- Push CI run 51826503273 على نفس commit: Completed / Success. لا يعني ذلك نشر production.
+- workflow ما زال يستخدم checkout@v4 وsetup-node@v4 وcache@v4 وupload-artifact@v4، بالإضافة إلى ilammy/msvc-dev-cmd@v1. لم أرقّها في هذا التغيير لأن ذلك تغيير مستقل ويحتاج تحقق توافق كامل.
+
+### إصلاح سلامة Qwen المنفذ
+- السبب الجذري المؤكد: list_models كان يضع downloaded=true اعتمادًا على الحجم وحده؛ download_model كان يرجع نجاحًا مبكرًا عند تطابق الحجم قبل SHA-256؛ وensure_server كان يسمح بتشغيل الملف اعتمادًا على الحجم فقط.
+- أنشأت فرعًا جديدًا من head PR #58: fix/qwen-model-integrity-20261226، دون كتابة إلى main.
+- أضيف model_content_integrity_valid لحساب SHA-256 تدريجيًا بذاكرة ثابتة 1 MiB مع التحقق من عدد البايتات الفعلي.
+- أضيف model_file_integrity_valid للتحقق من الحجم والبصمة المتوقعة للملف النهائي.
+- download_model لم يعد يقبل ملفًا موجودًا بالحجم الصحيح إلا بعد التحقق من SHA-256؛ الملف غير المطابق يدخل مسار التنزيل والتحقق المعتاد بدل النجاح المبكر.
+- ensure_server يتحقق من SHA-256 قبل تشغيل llama-server إذا لم يكن المحرك يعمل؛ لا يعيد hashing لكل رسالة بعد بدء العملية.
+- list_models يستخدم cache داخل الذاكرة مرتبطًا بحجم الملف ووقت تعديله لتجنب إعادة hashing في كل استدعاء UI؛ إذا تغير fingerprint يعيد التحقق. حتى مع cache، ensure_server يعيد التحقق قبل تشغيل عملية جديدة.
+- أضيف Regression test باسم rejects_same_size_model_with_wrong_sha256 يغطي: ملفًا صحيحًا، وملفًا مختلف المحتوى بالحجم نفسه، وملفًا أطول من الحجم المتوقع.
+- لا توجد تبعيات جديدة؛ الاعتماد على sha2 وhex الموجودتين بالفعل. لم يتغير model revision أو اختيار Qwen أو llama-server command allowlist.
+
+### المراجعة والاختبارات
+- Commit الكود: eb250dcfdb9abb136f6baa2a503d5c818285b2ec.
+- تم read-back للكود بعد الحفظ؛ مصدر الملف الجديد blob SHA e86987577d3c9753ca0cb8c3745406e9f3fa3b63.
+- مقارنة الفرع بقاعدة PR #58 تؤكد commit واحدًا فقط وملفًا واحدًا معدلًا: desktop-app/src/main.rs (74 additions / 11 deletions).
+- لم تُشغّل اختبارات Rust محليًا في هذه البيئة. الاختبار الجديد منفذ لكنه غير مختبر بعد؛ يلزم Windows CI على PR الجديد قبل اعتماد نجاحه.
+- مراجعة الأداء: hashing يحدث عند فحص النموذج أول مرة أو قبل تشغيل llama-server، وليس مع كل token أو كل رسالة. list_models يعيد استخدام fingerprint cache طالما الحجم ووقت التعديل لم يتغيرا.
+- مراجعة الأمان: لا shell جديد، لا صلاحيات Windows إضافية، لا overwrite لملف النموذج قبل اكتمال التحقق من الملف المؤقت، ولا خدمة/اعتماد جديد.
+
+### الحالة
+- منفذ: إصلاح تحقق SHA-256 للملف المحلي وإضافة Regression test على فرع جديد.
+- مختبر: CI السابق للـ parent branch فقط؛ لا توجد نتيجة CI بعد للتغيير الجديد.
+- قيد الاختبار: PR جديد مبني على فرع PR #58، ويجب أن يجتاز Windows CI قبل اعتباره مختبرًا.
+- مقترح / مفتوح: fault-injection لاستكمال تنزيل HTTP Range؛ durable intent/fingerprint recovery لعمليات الملفات؛ تحديث Actions Node 24 في PR منفصل بعد تحقق توافق ilammy action.
+- BLOCKED: clean install، offline restart، RTL end-to-end، RAM/startup/token throughput على HP الفعلي.
+- مكتمل: لا يوجد قبول منتج نهائي أو Release دائم.
+- متاح للتنزيل: لا يوجد Artifact لهذا التغيير حتى نجاح CI؛ Artifact الأب لا يثبت هذا commit.
+- ما أحتاجه من المستخدم: لا شيء حاليًا.
+- لا main write، لا merge، لا Release، ولا production deployment.
