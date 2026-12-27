@@ -582,3 +582,50 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 - متاح للتنزيل: لا يوجد Artifact لهذا التغيير حتى نجاح CI؛ Artifact الأب لا يثبت هذا commit.
 - ما أحتاجه من المستخدم: لا شيء حاليًا.
 - لا main write، لا merge، لا Release، ولا production deployment.
+
+## تحقق مستقل — 2026-12-27
+
+### المرجع والنطاق
+- تمت قراءة AbanoubAI_Master_Project.md من مكتبة المستخدم (آخر قسم حالة داخله 23 ديسمبر 2026) وقراءة هذا السجل من فرع PR #59.
+- النطاق الفعال: تطبيق Windows محلي Offline-first، شات رئيسي، نموذج Qwen محلي واحد، محادثات محفوظة، ووكيل Windows آمن قابل للاستئناف. لا multi-agent أو Android أو سحابة كمتطلبات للإصدار الحالي.
+- المستودع aabbanoup-a11y/reflex-nexus؛ default branch main. لا كتابة على main.
+
+### GitHub وCI
+- PR #58: Open / Draft / Unmerged، head c6b637dbc8e2bf1892545bd7b0f06670bfcc7879.
+- PR #59: Open / Draft / Unmerged، branch fix/qwen-model-integrity-20261226، head 869947b7facb606ede2700b6e9435d72ca9919b1، مبني على PR #58: https://github.com/aabbanoup-a11y/reflex-nexus/pull/59
+- Windows workflow run 51987654413: Completed / Success؛ job 160738352984: Success. llama-server build، CPU runtime staging، Qwen inference smoke test، frontend build، Rust tests، فحص استبعاد GGUF من المثبّت، NSIS build وartifact upload كلها نجحت.
+- سجل الاختبارات يثبت 14 passed; 0 failed. Qwen CPU smoke test أعاد «جاهز». Release step Skipped.
+- Artifact مؤقت #17928650171، حجمه 6,458,759 bytes، SHA-256 57b2390c1274aea6b9481b823b312fd8dda745335a08a1394af73c4fd278bb04، صالح حتى 2027-01-09T18:26:22Z. رابط: https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/51987654413/artifacts/17928650171
+- CI يثبت بناء المثبّت فقط، وليس تثبيتًا نظيفًا أو قبولًا على HP الفعلي.
+
+### مراجعة الكود
+- PR #59 يتحقق من الحجم الدقيق وSHA-256 للملف المحلي النهائي باستخدام قراءة متدفقة بذاكرة 1 MiB.
+- list_models يعيد استخدام cache مرتبطًا بحجم الملف ووقت تعديله؛ ensure_server يعيد hashing كاملًا قبل تشغيل llama-server. download_model لا يقبل ملفًا موجودًا بناءً على الحجم وحده.
+- Regression test rejects_same_size_model_with_wrong_sha256 يغطي المحتوى الصحيح، والمحتوى الخاطئ بنفس الحجم، والمحتوى الأطول.
+- لا تبعيات جديدة أو صلاحيات أو أوامر shell جديدة. لم يتغير نموذج Qwen أو revision.
+- الملفات/التغييرات: desktop-app/src/main.rs وإضافة تحديث سجل المشروع في هذا commit التوثيقي.
+
+### بحث تقني بتاريخ 2026-12-27
+- llama.cpp upstream أصدر b13728 بتاريخ 27 ديسمبر؛ ملاحظة الإصدار الظاهرة تخص SYCL، ولا دليل على فائدة مباشرة لمعالج i5-4300U CPU-only؛ لا نحدّث runtime لمجرد رقم الإصدار. https://github.com/ggml-org/llama.cpp/releases
+- بطاقة Qwen3-0.6B-GGUF تسجل Apache-2.0 وتذكر استخدام llama.cpp؛ الترخيص مناسب، لكن لا تثبت أداء العربية على الجهاز. https://huggingface.co/Qwen/Qwen3-0.6B-GGUF
+- Microsoft UI Automation يتيح Control Patterns مثل Invoke وValue، لكن الدعم يختلف حسب التطبيق والعنصر؛ يلزم prototype واختبار محدود قبل دمجه. https://learn.microsoft.com/en-us/windows/desktop/winauto/uiauto-controlpatternsoverview
+- Tauri command scopes تدعم السماح المحدد ورفض الافتراضي؛ استمر بمنع shell العام. https://v2.tauri.app/security/scope/
+- SQLite يضمن ذرية معاملات DB عند crash، لكنه لا يجعل filesystem operation ومعاملة SQLite ذريتين معًا؛ durable intent واختبارات crash recovery ما زالت مطلوبة. https://www.sqlite.org/transactional.html
+
+### الأولويات
+1. قبول Windows clean-install وتنزيل Qwen أول مرة ثم Offline restart: أثر عالٍ / جهد متوسط / مخاطر منخفضة.
+2. durable intent + source/destination fingerprints لعمليات copy/move/rename، وحالات conflict واختبار fault injection بين filesystem effect وتحديث SQLite: أثر عالٍ / جهد عالٍ / مخاطر متوسطة.
+3. ترقية Actions القديمة: أثر متوسط / جهد متوسط / مخاطر متوسطة؛ CI ما زال يحذر من Node 20 في checkout@v4 وsetup-node@v4 وcache@v4 وupload-artifact@v4 وilammy/msvc-dev-cmd@v1. لا نرقّي MSVC action قبل إثبات دعم Node 24.
+4. UI Automation typed adapter محدود (inspect/read/invoke/set-value + verify): أثر متوسط / جهد عالٍ / مخاطر متوسطة.
+5. تبديل llama.cpp/model/quantization: أثر غير مثبت؛ لا تغيير قبل benchmark CPU/RAM وجودة عربية على الجهاز المستهدف.
+
+### الحالة
+- مقترح: durable file-operation recovery، قبول التثبيت/Offline على Windows، وترقية Actions بعد التحقق.
+- منفذ: إصلاح SHA-256 لملف Qwen المحلي واختبار regression على PR #59.
+- مختبر: Windows CI، 14/14 Rust tests، Qwen smoke inference، frontend build، NSIS build ورفع artifact.
+- مكتمل: لا يوجد قبول منتج نهائي أو Release دائم؛ PRs ما زالت Draft وغير مدمجة.
+- متاح للتنزيل: artifact مؤقت #17928650171 حتى 9 يناير 2027؛ المثبّت لا يتضمن Qwen ويحتاج تنزيله أول مرة.
+- غير مختبر: clean install، تنزيل مع انقطاع فعلي، Offline restart، RTL end-to-end، RAM/startup/token throughput على HP EliteBook 840 G1، وcrash recovery لعمليات الملفات.
+- العائق التالي: قبول Windows فعلي + durable file-operation recovery.
+- ما يحتاجه المستخدم: لا شيء حاليًا.
+- لا main write، لا merge، لا Release، ولا production deployment.
