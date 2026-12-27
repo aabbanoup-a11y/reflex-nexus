@@ -629,3 +629,28 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 - العائق التالي: قبول Windows فعلي + durable file-operation recovery.
 - ما يحتاجه المستخدم: لا شيء حاليًا.
 - لا main write، لا merge، لا Release، ولا production deployment.
+
+
+## تحقق مستقل — 2026-12-27 (تحديث لاحق)
+
+### GitHub وCI
+- أُعيد فحص PR #59 على الفرع `fix/qwen-model-integrity-20261226`، head `15a4caca9fac1e70291cc316ba8781c0c8360d0a`؛ ما زال Open / Draft / Unmerged ومبنيًا على PR #58. رابط: https://github.com/aabbanoup-a11y/reflex-nexus/pull/59
+- Windows workflow run [52069890760](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/52069890760) اكتمل Success بتاريخ 2026-12-27. Windows job `161002058214` نجح في بناء llama-server، تنزيل Qwen مؤقتًا إلى runner، local inference smoke test، frontend build، Rust tests، استبعاد GGUF من موارد المثبت، بناء NSIS ورفع artifact. خطوة Release كانت Skipped.
+- سجل Rust يثبت `14 passed; 0 failed`، والاختبار `rejects_same_size_model_with_wrong_sha256` نجح. Qwen smoke test أعاد «جاهز» بعد التحقق من الحجم والبصمة.
+- Artifact مؤقت [17960647211](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/52069890760/artifacts/17960647211)، حجمه 6,459,231 bytes، digest `sha256:f7155bef71b8b7109428e5938c45d03b25a27ff6134398521a9b215b46ae2bdb`، وينتهي 2027-01-10T06:53:02Z. ليس GitHub Release، والمثبت لا يتضمن Qwen.
+
+### أولوية وكيل Windows — إعادة تحقق
+- فرع `fix/agent-file-intent-recovery-20261224` ما زال عند head `c817062d92462ffba66e6dc46bc3444935ddcfd9`، دون commits جديدة في هذا التشغيل.
+- أعيد فحص `desktop-app/src/main.rs`: عمليات copy/move/rename ما زالت تنفذ أثر نظام الملفات مباشرة، ثم تحفظ حالة الخطوة في SQLite. لا يوجد جدول durable intent ولا بصمات مصدر/وجهة مرتبطة بـ task/step.
+- PR #57 يظل تخفيفًا محافظًا يمنع blind replay؛ لا يحقق الاسترداد التلقائي. لا يوجد workflow حديث على head فرع intent؛ الاستعلام أظهر run أقدم فقط ولا يُعد اختبارًا لتغيير جديد.
+- لم أجرِ تعديل كود أو أنشئ commit في هذا التشغيل؛ تنفيذ recovery دون فصل طبقة filesystem واختبارها على temp directories قد يسمح بتصنيف partial copy على أنه مكتمل أو إعادة تنفيذ أثر غير مؤكد. لا يُسمح باعتبار وجود الوجهة وحده نجاحًا أو overwrite لوجهة قائمة.
+- التصميم الآمن التالي: intent durable قبل الأثر، streaming SHA-256، مقارنة المصدر/الوجهة وحالة العملية، حالات applied/not-applied/conflict/uncertain، ثم fault-injection بعد الأثر وقبل commit SQLite. يجب أن تبقى عمليات المجلدات خارج الاسترداد التلقائي حتى وجود manifest وبصمات لكل عنصر واختبارات partial-copy.
+
+### الحالة
+- منفذ: إصلاح سلامة ملف Qwen في PR #59.
+- مختبر: PR #59 Windows CI، 14/14 Rust tests، Qwen smoke inference، frontend build، NSIS build وartifact upload.
+- غير منفذ: durable intent/fingerprint recovery لعمليات الملفات؛ لا commit جديد لهذا الإصلاح.
+- غير مختبر: crash fault-injection، clean install/offline restart، RTL end-to-end، وأداء/ذاكرة على HP EliteBook 840 G1.
+- متاح للتنزيل: Artifact #17960647211 حتى 2027-01-10؛ مؤقت وليس Release.
+- ما يحتاجه المستخدم: لا شيء حاليًا.
+- لا كتابة إلى main، لا merge، لا Release، ولا production deployment.
