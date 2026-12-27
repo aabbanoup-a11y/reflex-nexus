@@ -654,3 +654,33 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 - متاح للتنزيل: Artifact #17960647211 حتى 2027-01-10؛ مؤقت وليس Release.
 - ما يحتاجه المستخدم: لا شيء حاليًا.
 - لا كتابة إلى main، لا merge، لا Release، ولا production deployment.
+
+
+## تحقق مستقل — 2026-12-27 (تأكيد Windows CI النهائي)
+
+### الحالة الفعلية على GitHub
+- أُعيد فحص PR #59؛ ما زال Open / Draft / Unmerged، والفرع `fix/qwen-model-integrity-20261226`، وآخر head عند هذا الفحص `304cb2c7b73b89a26908a89662cd4c56332ee813`. Base هو فرع PR #58 `feat/separate-model-download-20261223` عند `c6b637dbc8e2bf1892545bd7b0f06670bfcc7879`.
+- PR #58 و#57 ما زالا Open / Draft / Unmerged. لا توجد reviews أو review threads على PR #59، ولا review threads على PR #57 وقت الفحص.
+- فرع `fix/agent-file-intent-recovery-20261224` ما زال عند `c817062d92462ffba66e6dc46bc3444935ddcfd9`؛ لا يوجد PR مفتوح مرتبط به، ولا تغيير جديد يثبت durable intent أو fingerprints.
+
+### Windows CI على أحدث head في PR #59
+- Workflow run [52111109051](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/52111109051) بدأ 2026-12-27 12:50 UTC وانتهى Success عند 13:03 UTC، على head `304cb2c7b73b89a26908a89662cd4c56332ee813`.
+- Windows job `161134099271` مكتمل Success. الخطوات الناجحة: checkout، setup-node، Rust toolchain، MSVC environment، بناء llama-server، CPU runtime staging، تنزيل Qwen إلى مجلد CI المؤقت، Qwen local inference smoke test، frontend build، Rust tests، Tauri CLI، التحقق من استبعاد GGUF من مدخلات المثبّت، بناء NSIS ورفع Artifact. خطوة نشر Release كانت Skipped.
+- سجل الاختبارات التفصيلي: `14 passed; 0 failed`. الاختبار `rejects_same_size_model_with_wrong_sha256` نجح. Qwen3 smoke test أعاد «جاهز» بعد التحقق من الحجم `396704672 bytes` وبصمة SHA-256 المتوقعة.
+- Artifact مؤقت ID `17977441903`، الحجم `6457403 bytes`، SHA-256 `213f30862e02f70489301c127677b2fb3719ed49b84af704b0fcd27c0eb6fb7d`، صالح حتى `2027-01-10T13:03:49Z`. رابط التنزيل: https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/52111109051/artifacts/17977441903. ليس GitHub Release.
+- تحذيرات CMake/MSVC مثل `CMAKE_HAVE_LIBC_PTHREAD - Failed` ظهرت كاختبارات feature-detection أثناء التهيئة، ولم تمنع البناء؛ النتيجة النهائية للـ job Success.
+
+### مراجعة الاستئناف والأمان
+- إعادة قراءة كود عمليات الملفات تؤكد أن copy/move/rename تنفذ filesystem effect ثم تحفظ حالة الخطوة في SQLite؛ لا توجد durable intent أو source/destination fingerprints. PR #57 يمنع replay العمياني ويوقف المهمة للمراجعة فقط، ولا يحقق recovery تلقائيًا.
+- لا تغيير كود جديد في هذا التشغيل؛ لم أبدأ تنفيذ intent recovery الواسع لأن استرداد النسخ الجزئي للمجلدات دون manifest وبصمات لكل عنصر قد يصنف أثرًا جزئيًا على أنه مكتمل. يجب إبقاء السلوك المحافظ حتى توفر طبقة قابلة للاختبار وحالات applied/not-applied/conflict/uncertain واختبارات fault injection.
+- بحث رسمي بتاريخ 2026-12-27: توثيق llama.cpp يثبت أن llama-server يدعم Windows ويشغّل ملفات GGUF محلية، ولا يبرر ذلك تغيير runtime أو النموذج دون benchmark على i5-4300U. توثيق GitHub الحالي يعرض checkout@v6 وsetup-node@v7، وتوثيق cache يذكر أن cache@v5 يتطلب runner 2.327.1 على الأقل؛ لذلك لا تُرقّى actions بصورة جماعية دون فحص توافق كل action وبيئة runner، خصوصًا MSVC action.
+
+### الحالة بعد التحقق
+- **منفذ:** إصلاح سلامة ملف Qwen والتحقق منه قبل الاستخدام، واختبار Regression.
+- **مختبر:** أحدث head لـ PR #59 اجتاز Windows CI؛ 14/14 Rust tests؛ Qwen smoke inference؛ frontend build؛ NSIS build؛ artifact upload.
+- **مقترح / مفتوح:** durable file-operation intent/fingerprint recovery وfault injection؛ تحديث Actions بشكل مستقل بعد التحقق من التوافق.
+- **BLOCKED:** clean install وoffline restart وRTL end-to-end وRAM/startup/token throughput على HP EliteBook 840 G1؛ لم يُستخدم جهاز المستخدم.
+- **مكتمل:** لا يوجد قبول منتج نهائي أو Release دائم؛ PRs ما زالت Draft وغير مدمجة.
+- **متاح للتنزيل:** Artifact مؤقت `17977441903` حتى 2027-01-10 13:03:49 UTC.
+- **ما يحتاجه المستخدم:** لا شيء حاليًا.
+- لا كتابة إلى main، لا merge، لا Release، ولا production deployment.
