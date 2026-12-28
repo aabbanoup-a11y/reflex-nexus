@@ -684,3 +684,47 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 - **متاح للتنزيل:** Artifact مؤقت `17977441903` حتى 2027-01-10 13:03:49 UTC.
 - **ما يحتاجه المستخدم:** لا شيء حاليًا.
 - لا كتابة إلى main، لا merge، لا Release، ولا production deployment.
+
+
+## تحقق مستقل — 2026-12-28
+
+### المرجع والنطاق
+- تمت قراءة AbanoubAI_Master_Project.md من مكتبة المستخدم؛ الملف الموجود في المكتبة محدث في 2026-12-23، وآخر حالة داخلية موثقة فيه 23 ديسمبر. تمت قراءة سجل اليوم من فرع `fix/qwen-model-integrity-20261226` قبل أي كتابة.
+- النطاق الفعال ثابت: تطبيق Windows محلي Offline-first، شات رئيسي بسيط، نموذج Qwen محلي واحد، محادثات محفوظة، ووكيل Windows آمن قابل للاستئناف. لا إعادة لإدخال multi-agent أو Android أو الخدمات السحابية كمتطلبات للإصدار الحالي.
+
+### حالة GitHub وسلسلة PRs
+- PR #57: Open / Draft / Unmerged؛ الفرع `fix/agent-file-recovery-guard-20261220`، head `27ee8803dcfce6f5481864cfcf0f465839671116`، base هو `test/pinned-backup-roundtrip-20261219` عند `f4509ef08e692f1c3cdfe3bd4b2ecbc8be46785f`.
+- PR #58: Open / Draft / Unmerged؛ الفرع `feat/separate-model-download-20261223`، head `c6b637dbc8e2bf1892545bd7b0f06670bfcc7879`، base هو PR #57 head `27ee8803dcfce6f5481864cfcf0f465839671116`.
+- PR #59: Open / Draft / Unmerged؛ الفرع `fix/qwen-model-integrity-20261226`، head `f0f52c67d7e1a1ed81c90f810e5cde835d5e2b91`، base هو PR #58 head `c6b637dbc8e2bf1892545bd7b0f06670bfcc7879`.
+- لم تُسجّل reviews أو review threads على PRs #57 و#58 و#59 في الفحص الحالي. لم يحدث merge أو Release أو production deployment، ولم تُكتب تغييرات إلى main.
+
+### CI وArtifact — PR #59
+- أحدث Windows PR workflow تم العثور عليه على head `f0f52c67d7e1a1ed81c90f810e5cde835d5e2b91`: run [52151567595](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/52151567595)، مكتمل Success؛ Windows job `161263462833` مكتمل Success.
+- الخطوات المؤكدة من job steps/logs: بناء llama-server، تجهيز CPU runtime، تنزيل Qwen إلى مجلد CI المؤقت، Qwen local inference smoke test، بناء frontend، Rust tests، فحص استبعاد GGUF من مدخلات المثبت، بناء NSIS ورفع Artifact. خطوة نشر Release كانت Skipped.
+- سجل Rust الفعلي: `14 passed; 0 failed`. اختبار `rejects_same_size_model_with_wrong_sha256` ضمن الاختبارات الناجحة. Qwen smoke inference أعاد `جاهز` بعد التحقق من النموذج بالحجم `396704672 bytes` وبصمة SHA-256 المثبتة.
+- Artifact الحالي لهذا التشغيل: ID `17994095588`، الاسم `abanoubai-windows-local-chat`، الحجم `6454663 bytes`، digest `sha256:62036019ab656663b804c1ad4bc385dfab2e9e981938d298a97c7f6743feac14`، ينتهي `2027-01-10T18:38:03Z`. رابط: https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/52151567595/artifacts/17994095588. هذا Actions artifact مؤقت وليس GitHub Release، والمثبت لا يحتوي نموذج Qwen.
+- ظهر تحذير غير مانع: `actions/cache@v4`, `actions/checkout@v4`, `actions/setup-node@v4`, `actions/upload-artifact@v4` و`ilammy/msvc-dev-cmd@v1` ما زالت تستهدف Node 20 ويجبرها runner على Node 24. لم يفشل البناء بسبب التحذير. GitHub أعلن إزالة Node 20 من runners بتاريخ 2026-09-23؛ يلزم ترقية first-party actions في تغيير مستقل بعد مراجعة متطلبات runner، ولا تُرقّى MSVC action إلى إصدار غير مثبت.
+- CI يثبت بناء المثبت واختبار inference على runner؛ لا يثبت clean install أو offline restart على HP.
+
+### إعادة فحص استرداد عمليات الملفات
+- أُعيد فحص PR #57 head `27ee8803dcfce6f5481864cfcf0f465839671116` وملف `desktop-app/src/main.rs`.
+- الأدوات `copy_computer_file`, `move_computer_file`, `rename_computer_file` ما زالت تنفذ أثر filesystem مباشرة ثم تحفظ نتيجة خطوة الوكيل في SQLite. الحارس الحالي يحد المحاولات إلى محاولة واحدة ويمنع blind replay بعد نتيجة غير مؤكدة؛ لا توجد durable intent مرتبطة بـ task/step ولا source/destination fingerprints أو fault-injection recovery test.
+- PR #57 head له Windows CI run [50799297296](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50799297296) مكتمل Success؛ job `156769068749` نجح في البناء وQwen smoke test وfrontend وRust tests وNSIS ورفع artifact. Rust tests في ذلك التشغيل: `11 passed; 0 failed`. لكنه اختبار لفرع الحارس المحافظ، وليس دليلًا على durable intent/fingerprint recovery.
+- لم أكرر المرحلة الثانية ولم أعد تنفيذ حارس PR #57. لا يوجد تغيير برمجي جديد لعمليات الملفات في هذا التشغيل. التصميم التالي يجب أن يفصل طبقة filesystem عن Tauri/SQLite ويضيف intent durable قبل الأثر، بصمات streaming، حالات applied/not-applied/conflict/uncertain واختبارات fault injection. تبقى المجلدات خارج الاسترداد الآلي حتى وجود manifest واختبارات partial-copy.
+
+### بحث تقني حديث — 2026-12-28
+- GitHub أعلن رسميًا أن Node.js 20 لم يعد متاحًا على Actions runners منذ 2026-09-23: https://github.blog/changelog/2026-09-23-node-20-is-no-longer-available-in-github-actions/
+- توثيق setup-node الحالي يعرض `actions/setup-node@v7` ويذكر ترقية action إلى Node 24 ومتطلب runner `v2.327.1` أو أحدث: https://github.com/actions/setup-node/blob/main/README.md
+- توثيق llama.cpp يثبت تشغيل `llama-server.exe` على Windows مع ملف GGUF محلي والاستماع الافتراضي على loopback `127.0.0.1`: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+- لا توجد من هذه المصادر حجة لتبديل Qwen أو llama.cpp في هذا التشغيل. لا توجد نتائج benchmark على HP EliteBook 840 G1.
+
+### الحالة
+- **منفذ:** لا تغيير كود جديد؛ تم تحديث سجل التنفيذ فقط بأدلة GitHub الحالية ونتائج CI وArtifact والتحذير والعائق الفعلي.
+- **مختبر:** PR #59 head الحالي على Windows CI؛ 14/14 Rust tests؛ Qwen CPU smoke inference؛ frontend build؛ NSIS build وArtifact upload. PR #57 head اجتاز CI سابقًا بـ 11/11 Rust tests، لكن ذلك لا يختبر durable recovery.
+- **مقترح / مفتوح:** durable file-operation intent/fingerprint recovery؛ fault-injection tests؛ تحديث Actions المتوافقة مع Node 24 في تغيير مستقل.
+- **BLOCKED:** clean install، offline restart، RTL end-to-end، RAM/startup/token throughput على HP الفعلي؛ لم يتم استخدام جهاز المستخدم.
+- **مكتمل:** لا يوجد قبول منتج نهائي أو Release دائم؛ PRs #57–#59 ما زالت Draft وغير مدمجة.
+- **متاح للتنزيل:** Artifact #17994095588 حتى 2027-01-10 18:38:03 UTC، مؤقت وليس Release؛ النموذج يحتاج تنزيلًا منفصلًا أول مرة.
+- **العائق التالي:** تنفيذ طبقة durable intent قابلة للاختبار دون تجاوز الحارس الحالي أو تكرار المرحلة الثانية.
+- **ما يحتاجه المستخدم:** لا شيء حاليًا.
+- لا main write، لا merge، لا Release، ولا production deployment.
