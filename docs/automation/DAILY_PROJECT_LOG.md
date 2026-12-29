@@ -733,3 +733,43 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 ### استكمال التحقق من سلسلة CI
 - PR #58 base head `c6b637dbc8e2bf1892545bd7b0f06670bfcc7879`: Windows PR run [51826508171](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/51826508171) مكتمل Success؛ Push CI run [51826503273](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/51826503273) مكتمل Success. ظهر Push run أحدث بالمعرف `51987495091` لكنه Cancelled؛ لا يُصنف فشل اختبار ولا يستبدل نتيجة PR workflow الناجحة.
 - PR #57 head `27ee8803dcfce6f5481864cfcf0f465839671116`: run [50799297296](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50799297296) مكتمل Success؛ job `156769068749` نجح في بناء llama-server، Qwen smoke inference، frontend، Rust tests، NSIS ورفع artifact. سجل Rust `11 passed; 0 failed`. هذا لا يثبت الاسترداد بالبصمات.
+
+
+## تحقق مستقل — 2026-12-29
+
+### مراجعة المرجع والحالة الحالية
+- تمت قراءة AbanoubAI_Master_Project.md من مكتبة المستخدم (آخر حالة داخل الملف 2026-12-23) وقراءة هذا السجل من فرع `fix/qwen-model-integrity-20261226` قبل اتخاذ القرار.
+- النطاق المعتمد لم يتغير: تطبيق Windows محلي Offline-first، شات رئيسي، نموذج Qwen محلي واحد، محادثات محفوظة، ووكيل Windows آمن قابل للاستئناف.
+- PR #57 و#58 و#59 ما زالت Open / Draft / Unmerged وفق بيانات GitHub. لا توجد Reviews أو Review Threads مسجلة على هذه الطلبات. PR #60 غير موجود (GitHub 404). لم يحدث merge أو Release أو production deployment، ولم تتم كتابة إلى main.
+
+### أحدث Windows CI وArtifact
+- تم العثور على workflow run [52358523274](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/52358523274)، على head commit `2ec9ed27ba875497a772cb26c85a256f7eb42a76` (تحديث توثيق على فرع PR #59). اكتمل Windows job `161944288332` بحالة Success.
+- الخطوات المؤكدة: checkout، إعداد Node/Rust/MSVC، بناء llama-server CPU، تجهيز runtime، تنزيل Qwen إلى مجلد CI مؤقت، Qwen local inference smoke test، frontend build، Rust tests، فحص استبعاد GGUF من مدخلات المثبت، NSIS build وArtifact upload. نشر GitHub Release كان Skipped.
+- سجل الاختبار الكامل: `14 passed; 0 failed`، ومن ضمنها `model_download_tests::rejects_same_size_model_with_wrong_sha256`.
+- Artifact ID `18077227899`، الحجم `6,454,002 bytes`، digest `sha256:884a28013c96bf503095f04eb5ed249034cc411fbacaaaf3637595b7a2d952a8`، ينتهي `2027-01-11T18:42:00Z`. [رابط Artifact](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/52358523274/artifacts/18077227899). هذا ملف مؤقت وليس Release دائمًا، ولا يحتوي نموذج Qwen.
+- قراءة سجل job أظهرت تحذيرًا صريحًا أن `actions/cache@v4`, `actions/checkout@v4`, `actions/setup-node@v4`, `actions/upload-artifact@v4` و`ilammy/msvc-dev-cmd@v1` تستهدف Node 20 ويجبرها runner على Node 24. لم يفشل job بسبب التحذير. كما ظهرت تحذيرات Node عن `punycode` و`url.parse()` أثناء رفع Artifact؛ لم يظهر فشل رفع.
+
+### إعادة فحص عائق استرداد عمليات الملفات
+- تمت مقارنة كود `desktop-app/src/main.rs` على فرع `fix/agent-file-intent-recovery-20261224` مع فرع PR #59. فرع intent ما زال يستخدم حارس `RECOVERY_BLOCKED:` وحدّ محاولة واحدة لعمليات copy/move/rename، ولا يحتوي durable intent أو source/destination fingerprints أو آلية fault-injection recovery. وجود اسم الفرع لا يثبت التنفيذ.
+- بصمة Git blob للملف على فرع intent هي `ddfc4f88a2ce2ef4aa5961461e5370e1d0c386c7`، وعلى فرع PR #59 هي `e86987577d3c9753ca0cb8c3745406e9f3fa3b63`. الفرع intent لا يتضمن إصلاح سلامة Qwen اللاحق، ولا يوجد PR #60 مرتبط به؛ لا يُنصح بالبناء عليه دون إعادة تأسيسه على سلسلة PR الحالية ومراجعة الفروقات.
+- في PR #59، `ensure_server` يتحقق من سلامة الملف عبر SHA-256 قبل بدء llama-server، و`list_models` يستخدم cache مرتبطًا بحجم الملف ووقت تعديله. لا توجد حاجة لإعادة تنفيذ إصلاح Qwen.
+- عائق file recovery ما زال حقيقيًا: filesystem effect يحدث قبل تحديث حالة SQLite، والحارس الحالي يوقف replay غير المؤكد ولا يستعيد النتيجة تلقائيًا. لم أجرِ تغييرًا برمجيًا لهذا المسار لأن التنفيذ الآمن يحتاج فصلًا قابلًا للاختبار، intent durable قبل الأثر، بصمات موثوقة، وتمثيل partial-copy/conflict/uncertain؛ لا يُسمح باعتبار وجود الوجهة وحده نجاحًا أو overwrite لوجهة موجودة.
+
+### تحديث معلومات GitHub Actions من المصادر الرسمية — 2026-12-29
+- GitHub أكد أن Node 20 أزيل من runners بتاريخ 2026-09-23: https://blog.github.com/changelog/2026-09-23-node-20-is-no-longer-available-in-github-actions/ .
+- التوثيق الرسمي الحالي يوضح أن `actions/checkout@v7` و`actions/setup-node@v7` متاحان، وأن setup-node v7 يعمل على Node 24: https://github.com/actions/checkout/releases وhttps://github.com/actions/setup-node/blob/main/README.md .
+- `actions/cache@v5` يعمل على Node 24 ويتطلب Runner `2.327.1` أو أحدث: https://github.com/actions/cache .
+- `actions/upload-artifact@v7` متاح، ويستخدم Node 24؛ صفحة الحزمة الحالية تعرض الإصدار `7.0.2`: https://github.com/actions/upload-artifact/blob/main/package.json .
+- upstream `ilammy/msvc-dev-cmd` ما زال لديه طلبات ترحيل Node 24 مفتوحة (#104 و#106)، ولا يوجد في البحث دليل على إصدار منشور يحل التحذير؛ لذلك لم أرفع هذا الاعتماد إلى commit أو إصدار غير مثبت: https://github.com/ilammy/msvc-dev-cmd/pulls .
+- لم أغير workflow في هذا التشغيل؛ ترقية actions يجب أن تكون PR منفصلة مع توافق upload/download-artifact ونسخة Runner واختبار Windows كامل.
+
+### الحالة بعد هذا التشغيل
+- **منفذ:** توثيق أدلة CI الجديدة، artifact الحالي، حالة فروع/PRs، ونتيجة مراجعة فرع intent في سجل اليوم.
+- **مختبر:** Windows CI على run `52358523274`؛ Rust tests `14/14`؛ Qwen smoke inference؛ frontend build؛ NSIS build؛ artifact upload.
+- **مقترح / مفتوح:** إعادة تأسيس مسار durable file intent على أحدث سلسلة PR، ثم fault-injection tests؛ ترقية first-party Actions في تغيير مستقل بعد تدقيق التوافق.
+- **BLOCKED:** clean install، offline restart، RTL end-to-end، وقياسات RAM/startup/token throughput على HP EliteBook 840 G1؛ لم يتم استخدام جهاز المستخدم.
+- **مكتمل:** لا يوجد قبول منتج نهائي أو Release دائم.
+- **متاح للتنزيل:** Artifact `18077227899` مؤقت حتى 2027-01-11T18:42:00Z؛ ليس Release، والنموذج يُنزّل منفصلًا.
+- **العائق التالي:** durable file-operation recovery الآمن؛ الفرع الحالي المسمى intent لا يحتوي التنفيذ المطلوب ويحتاج إعادة تأسيس قبل متابعة التطوير.
+- **ما يحتاجه المستخدم:** لا شيء حاليًا.
+- لا main write، لا merge، لا Release، ولا production deployment.
