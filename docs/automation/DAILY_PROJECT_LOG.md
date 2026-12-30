@@ -537,3 +537,281 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 - **متاح للتنزيل:** Artifact #17678885819 مؤقت من run #51367087012؛ لا يُعامل كـ Release.
 - **ما أحتاجه من المستخدم:** لا شيء حاليًا.
 - لا merge، لا Release، لا production deployment، ولا تغيير على `main`.
+
+
+## تحقق مستقل وتنفيذ — 2026-12-26
+
+### فحص المرجع والحالة الحالية
+- تمت قراءة ملف AbanoubAI_Master_Project.md من Library (آخر حالة موثقة داخله 23 ديسمبر) وقراءة هذا السجل من فرع PR #58 قبل أي تعديل.
+- النطاق الفعال لم يتغير: تطبيق Windows Offline-first، شات رئيسي، Qwen محلي واحد، محادثات محفوظة، ووكيل Windows آمن قابل للاستئناف.
+- PR #58 ما زال Open / Draft / Unmerged، head قبل هذا التغيير c6b637dbc8e2bf1892545bd7b0f06670bfcc7879، والفرع feat/separate-model-download-20261223.
+- PR #57 ما زال Open / Draft / Unmerged، ويمنع replay العمياني لعمليات الملفات غير المؤكدة فقط؛ لا يثبت durable intent أو fingerprint recovery.
+- PR #58 لا يحتوي مراجعات أو review threads مسجلة وقت الفحص.
+
+### CI حديث تم التحقق منه
+- Windows run 51826508171 على commit c6b637dbc8e2bf1892545bd7b0f06670bfcc7879: Completed / Success. Windows job 160225222095 نجح في بناء llama-server، CPU runtime staging، تنزيل Qwen مؤقتًا لاختبار CI، local inference smoke test، frontend build، Rust tests، NSIS build ورفع artifact. Release step Skipped.
+- Push CI run 51826503273 على نفس commit: Completed / Success. لا يعني ذلك نشر production.
+- workflow ما زال يستخدم checkout@v4 وsetup-node@v4 وcache@v4 وupload-artifact@v4، بالإضافة إلى ilammy/msvc-dev-cmd@v1. لم أرقّها في هذا التغيير لأن ذلك تغيير مستقل ويحتاج تحقق توافق كامل.
+
+### إصلاح سلامة Qwen المنفذ
+- السبب الجذري المؤكد: list_models كان يضع downloaded=true اعتمادًا على الحجم وحده؛ download_model كان يرجع نجاحًا مبكرًا عند تطابق الحجم قبل SHA-256؛ وensure_server كان يسمح بتشغيل الملف اعتمادًا على الحجم فقط.
+- أنشأت فرعًا جديدًا من head PR #58: fix/qwen-model-integrity-20261226، دون كتابة إلى main.
+- أضيف model_content_integrity_valid لحساب SHA-256 تدريجيًا بذاكرة ثابتة 1 MiB مع التحقق من عدد البايتات الفعلي.
+- أضيف model_file_integrity_valid للتحقق من الحجم والبصمة المتوقعة للملف النهائي.
+- download_model لم يعد يقبل ملفًا موجودًا بالحجم الصحيح إلا بعد التحقق من SHA-256؛ الملف غير المطابق يدخل مسار التنزيل والتحقق المعتاد بدل النجاح المبكر.
+- ensure_server يتحقق من SHA-256 قبل تشغيل llama-server إذا لم يكن المحرك يعمل؛ لا يعيد hashing لكل رسالة بعد بدء العملية.
+- list_models يستخدم cache داخل الذاكرة مرتبطًا بحجم الملف ووقت تعديله لتجنب إعادة hashing في كل استدعاء UI؛ إذا تغير fingerprint يعيد التحقق. حتى مع cache، ensure_server يعيد التحقق قبل تشغيل عملية جديدة.
+- أضيف Regression test باسم rejects_same_size_model_with_wrong_sha256 يغطي: ملفًا صحيحًا، وملفًا مختلف المحتوى بالحجم نفسه، وملفًا أطول من الحجم المتوقع.
+- لا توجد تبعيات جديدة؛ الاعتماد على sha2 وhex الموجودتين بالفعل. لم يتغير model revision أو اختيار Qwen أو llama-server command allowlist.
+
+### المراجعة والاختبارات
+- Commit الكود: eb250dcfdb9abb136f6baa2a503d5c818285b2ec.
+- تم read-back للكود بعد الحفظ؛ مصدر الملف الجديد blob SHA e86987577d3c9753ca0cb8c3745406e9f3fa3b63.
+- مقارنة الفرع بقاعدة PR #58 تؤكد commit واحدًا فقط وملفًا واحدًا معدلًا: desktop-app/src/main.rs (74 additions / 11 deletions).
+- لم تُشغّل اختبارات Rust محليًا في هذه البيئة. الاختبار الجديد منفذ لكنه غير مختبر بعد؛ يلزم Windows CI على PR الجديد قبل اعتماد نجاحه.
+- مراجعة الأداء: hashing يحدث عند فحص النموذج أول مرة أو قبل تشغيل llama-server، وليس مع كل token أو كل رسالة. list_models يعيد استخدام fingerprint cache طالما الحجم ووقت التعديل لم يتغيرا.
+- مراجعة الأمان: لا shell جديد، لا صلاحيات Windows إضافية، لا overwrite لملف النموذج قبل اكتمال التحقق من الملف المؤقت، ولا خدمة/اعتماد جديد.
+
+### الحالة
+- منفذ: إصلاح تحقق SHA-256 للملف المحلي وإضافة Regression test على فرع جديد.
+- مختبر: CI السابق للـ parent branch فقط؛ لا توجد نتيجة CI بعد للتغيير الجديد.
+- قيد الاختبار: PR جديد مبني على فرع PR #58، ويجب أن يجتاز Windows CI قبل اعتباره مختبرًا.
+- مقترح / مفتوح: fault-injection لاستكمال تنزيل HTTP Range؛ durable intent/fingerprint recovery لعمليات الملفات؛ تحديث Actions Node 24 في PR منفصل بعد تحقق توافق ilammy action.
+- BLOCKED: clean install، offline restart، RTL end-to-end، RAM/startup/token throughput على HP الفعلي.
+- مكتمل: لا يوجد قبول منتج نهائي أو Release دائم.
+- متاح للتنزيل: لا يوجد Artifact لهذا التغيير حتى نجاح CI؛ Artifact الأب لا يثبت هذا commit.
+- ما أحتاجه من المستخدم: لا شيء حاليًا.
+- لا main write، لا merge، لا Release، ولا production deployment.
+
+## تحقق مستقل — 2026-12-27
+
+### المرجع والنطاق
+- تمت قراءة AbanoubAI_Master_Project.md من مكتبة المستخدم (آخر قسم حالة داخله 23 ديسمبر 2026) وقراءة هذا السجل من فرع PR #59.
+- النطاق الفعال: تطبيق Windows محلي Offline-first، شات رئيسي، نموذج Qwen محلي واحد، محادثات محفوظة، ووكيل Windows آمن قابل للاستئناف. لا multi-agent أو Android أو سحابة كمتطلبات للإصدار الحالي.
+- المستودع aabbanoup-a11y/reflex-nexus؛ default branch main. لا كتابة على main.
+
+### GitHub وCI
+- PR #58: Open / Draft / Unmerged، head c6b637dbc8e2bf1892545bd7b0f06670bfcc7879.
+- PR #59: Open / Draft / Unmerged، branch fix/qwen-model-integrity-20261226، head 869947b7facb606ede2700b6e9435d72ca9919b1، مبني على PR #58: https://github.com/aabbanoup-a11y/reflex-nexus/pull/59
+- Windows workflow run 51987654413: Completed / Success؛ job 160738352984: Success. llama-server build، CPU runtime staging، Qwen inference smoke test، frontend build، Rust tests، فحص استبعاد GGUF من المثبّت، NSIS build وartifact upload كلها نجحت.
+- سجل الاختبارات يثبت 14 passed; 0 failed. Qwen CPU smoke test أعاد «جاهز». Release step Skipped.
+- Artifact مؤقت #17928650171، حجمه 6,458,759 bytes، SHA-256 57b2390c1274aea6b9481b823b312fd8dda745335a08a1394af73c4fd278bb04، صالح حتى 2027-01-09T18:26:22Z. رابط: https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/51987654413/artifacts/17928650171
+- CI يثبت بناء المثبّت فقط، وليس تثبيتًا نظيفًا أو قبولًا على HP الفعلي.
+
+### مراجعة الكود
+- PR #59 يتحقق من الحجم الدقيق وSHA-256 للملف المحلي النهائي باستخدام قراءة متدفقة بذاكرة 1 MiB.
+- list_models يعيد استخدام cache مرتبطًا بحجم الملف ووقت تعديله؛ ensure_server يعيد hashing كاملًا قبل تشغيل llama-server. download_model لا يقبل ملفًا موجودًا بناءً على الحجم وحده.
+- Regression test rejects_same_size_model_with_wrong_sha256 يغطي المحتوى الصحيح، والمحتوى الخاطئ بنفس الحجم، والمحتوى الأطول.
+- لا تبعيات جديدة أو صلاحيات أو أوامر shell جديدة. لم يتغير نموذج Qwen أو revision.
+- الملفات/التغييرات: desktop-app/src/main.rs وإضافة تحديث سجل المشروع في هذا commit التوثيقي.
+
+### بحث تقني بتاريخ 2026-12-27
+- llama.cpp upstream أصدر b13728 بتاريخ 27 ديسمبر؛ ملاحظة الإصدار الظاهرة تخص SYCL، ولا دليل على فائدة مباشرة لمعالج i5-4300U CPU-only؛ لا نحدّث runtime لمجرد رقم الإصدار. https://github.com/ggml-org/llama.cpp/releases
+- بطاقة Qwen3-0.6B-GGUF تسجل Apache-2.0 وتذكر استخدام llama.cpp؛ الترخيص مناسب، لكن لا تثبت أداء العربية على الجهاز. https://huggingface.co/Qwen/Qwen3-0.6B-GGUF
+- Microsoft UI Automation يتيح Control Patterns مثل Invoke وValue، لكن الدعم يختلف حسب التطبيق والعنصر؛ يلزم prototype واختبار محدود قبل دمجه. https://learn.microsoft.com/en-us/windows/desktop/winauto/uiauto-controlpatternsoverview
+- Tauri command scopes تدعم السماح المحدد ورفض الافتراضي؛ استمر بمنع shell العام. https://v2.tauri.app/security/scope/
+- SQLite يضمن ذرية معاملات DB عند crash، لكنه لا يجعل filesystem operation ومعاملة SQLite ذريتين معًا؛ durable intent واختبارات crash recovery ما زالت مطلوبة. https://www.sqlite.org/transactional.html
+
+### الأولويات
+1. قبول Windows clean-install وتنزيل Qwen أول مرة ثم Offline restart: أثر عالٍ / جهد متوسط / مخاطر منخفضة.
+2. durable intent + source/destination fingerprints لعمليات copy/move/rename، وحالات conflict واختبار fault injection بين filesystem effect وتحديث SQLite: أثر عالٍ / جهد عالٍ / مخاطر متوسطة.
+3. ترقية Actions القديمة: أثر متوسط / جهد متوسط / مخاطر متوسطة؛ CI ما زال يحذر من Node 20 في checkout@v4 وsetup-node@v4 وcache@v4 وupload-artifact@v4 وilammy/msvc-dev-cmd@v1. لا نرقّي MSVC action قبل إثبات دعم Node 24.
+4. UI Automation typed adapter محدود (inspect/read/invoke/set-value + verify): أثر متوسط / جهد عالٍ / مخاطر متوسطة.
+5. تبديل llama.cpp/model/quantization: أثر غير مثبت؛ لا تغيير قبل benchmark CPU/RAM وجودة عربية على الجهاز المستهدف.
+
+### الحالة
+- مقترح: durable file-operation recovery، قبول التثبيت/Offline على Windows، وترقية Actions بعد التحقق.
+- منفذ: إصلاح SHA-256 لملف Qwen المحلي واختبار regression على PR #59.
+- مختبر: Windows CI، 14/14 Rust tests، Qwen smoke inference، frontend build، NSIS build ورفع artifact.
+- مكتمل: لا يوجد قبول منتج نهائي أو Release دائم؛ PRs ما زالت Draft وغير مدمجة.
+- متاح للتنزيل: artifact مؤقت #17928650171 حتى 9 يناير 2027؛ المثبّت لا يتضمن Qwen ويحتاج تنزيله أول مرة.
+- غير مختبر: clean install، تنزيل مع انقطاع فعلي، Offline restart، RTL end-to-end، RAM/startup/token throughput على HP EliteBook 840 G1، وcrash recovery لعمليات الملفات.
+- العائق التالي: قبول Windows فعلي + durable file-operation recovery.
+- ما يحتاجه المستخدم: لا شيء حاليًا.
+- لا main write، لا merge، لا Release، ولا production deployment.
+
+
+## تحقق مستقل — 2026-12-27 (تحديث لاحق)
+
+### GitHub وCI
+- أُعيد فحص PR #59 على الفرع `fix/qwen-model-integrity-20261226`، head `15a4caca9fac1e70291cc316ba8781c0c8360d0a`؛ ما زال Open / Draft / Unmerged ومبنيًا على PR #58. رابط: https://github.com/aabbanoup-a11y/reflex-nexus/pull/59
+- Windows workflow run [52069890760](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/52069890760) اكتمل Success بتاريخ 2026-12-27. Windows job `161002058214` نجح في بناء llama-server، تنزيل Qwen مؤقتًا إلى runner، local inference smoke test، frontend build، Rust tests، استبعاد GGUF من موارد المثبت، بناء NSIS ورفع artifact. خطوة Release كانت Skipped.
+- سجل Rust يثبت `14 passed; 0 failed`، والاختبار `rejects_same_size_model_with_wrong_sha256` نجح. Qwen smoke test أعاد «جاهز» بعد التحقق من الحجم والبصمة.
+- Artifact مؤقت [17960647211](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/52069890760/artifacts/17960647211)، حجمه 6,459,231 bytes، digest `sha256:f7155bef71b8b7109428e5938c45d03b25a27ff6134398521a9b215b46ae2bdb`، وينتهي 2027-01-10T06:53:02Z. ليس GitHub Release، والمثبت لا يتضمن Qwen.
+
+### أولوية وكيل Windows — إعادة تحقق
+- فرع `fix/agent-file-intent-recovery-20261224` ما زال عند head `c817062d92462ffba66e6dc46bc3444935ddcfd9`، دون commits جديدة في هذا التشغيل.
+- أعيد فحص `desktop-app/src/main.rs`: عمليات copy/move/rename ما زالت تنفذ أثر نظام الملفات مباشرة، ثم تحفظ حالة الخطوة في SQLite. لا يوجد جدول durable intent ولا بصمات مصدر/وجهة مرتبطة بـ task/step.
+- PR #57 يظل تخفيفًا محافظًا يمنع blind replay؛ لا يحقق الاسترداد التلقائي. لا يوجد workflow حديث على head فرع intent؛ الاستعلام أظهر run أقدم فقط ولا يُعد اختبارًا لتغيير جديد.
+- لم أجرِ تعديل كود أو أنشئ commit في هذا التشغيل؛ تنفيذ recovery دون فصل طبقة filesystem واختبارها على temp directories قد يسمح بتصنيف partial copy على أنه مكتمل أو إعادة تنفيذ أثر غير مؤكد. لا يُسمح باعتبار وجود الوجهة وحده نجاحًا أو overwrite لوجهة قائمة.
+- التصميم الآمن التالي: intent durable قبل الأثر، streaming SHA-256، مقارنة المصدر/الوجهة وحالة العملية، حالات applied/not-applied/conflict/uncertain، ثم fault-injection بعد الأثر وقبل commit SQLite. يجب أن تبقى عمليات المجلدات خارج الاسترداد التلقائي حتى وجود manifest وبصمات لكل عنصر واختبارات partial-copy.
+
+### الحالة
+- منفذ: إصلاح سلامة ملف Qwen في PR #59.
+- مختبر: PR #59 Windows CI، 14/14 Rust tests، Qwen smoke inference، frontend build، NSIS build وartifact upload.
+- غير منفذ: durable intent/fingerprint recovery لعمليات الملفات؛ لا commit جديد لهذا الإصلاح.
+- غير مختبر: crash fault-injection، clean install/offline restart، RTL end-to-end، وأداء/ذاكرة على HP EliteBook 840 G1.
+- متاح للتنزيل: Artifact #17960647211 حتى 2027-01-10؛ مؤقت وليس Release.
+- ما يحتاجه المستخدم: لا شيء حاليًا.
+- لا كتابة إلى main، لا merge، لا Release، ولا production deployment.
+
+
+## تحقق مستقل — 2026-12-27 (تأكيد Windows CI النهائي)
+
+### الحالة الفعلية على GitHub
+- أُعيد فحص PR #59؛ ما زال Open / Draft / Unmerged، والفرع `fix/qwen-model-integrity-20261226`، وآخر head عند هذا الفحص `304cb2c7b73b89a26908a89662cd4c56332ee813`. Base هو فرع PR #58 `feat/separate-model-download-20261223` عند `c6b637dbc8e2bf1892545bd7b0f06670bfcc7879`.
+- PR #58 و#57 ما زالا Open / Draft / Unmerged. لا توجد reviews أو review threads على PR #59، ولا review threads على PR #57 وقت الفحص.
+- فرع `fix/agent-file-intent-recovery-20261224` ما زال عند `c817062d92462ffba66e6dc46bc3444935ddcfd9`؛ لا يوجد PR مفتوح مرتبط به، ولا تغيير جديد يثبت durable intent أو fingerprints.
+
+### Windows CI على أحدث head في PR #59
+- Workflow run [52111109051](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/52111109051) بدأ 2026-12-27 12:50 UTC وانتهى Success عند 13:03 UTC، على head `304cb2c7b73b89a26908a89662cd4c56332ee813`.
+- Windows job `161134099271` مكتمل Success. الخطوات الناجحة: checkout، setup-node، Rust toolchain، MSVC environment، بناء llama-server، CPU runtime staging، تنزيل Qwen إلى مجلد CI المؤقت، Qwen local inference smoke test، frontend build، Rust tests، Tauri CLI، التحقق من استبعاد GGUF من مدخلات المثبّت، بناء NSIS ورفع Artifact. خطوة نشر Release كانت Skipped.
+- سجل الاختبارات التفصيلي: `14 passed; 0 failed`. الاختبار `rejects_same_size_model_with_wrong_sha256` نجح. Qwen3 smoke test أعاد «جاهز» بعد التحقق من الحجم `396704672 bytes` وبصمة SHA-256 المتوقعة.
+- Artifact مؤقت ID `17977441903`، الحجم `6457403 bytes`، SHA-256 `213f30862e02f70489301c127677b2fb3719ed49b84af704b0fcd27c0eb6fb7d`، صالح حتى `2027-01-10T13:03:49Z`. رابط التنزيل: https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/52111109051/artifacts/17977441903. ليس GitHub Release.
+- تحذيرات CMake/MSVC مثل `CMAKE_HAVE_LIBC_PTHREAD - Failed` ظهرت كاختبارات feature-detection أثناء التهيئة، ولم تمنع البناء؛ النتيجة النهائية للـ job Success.
+
+### مراجعة الاستئناف والأمان
+- إعادة قراءة كود عمليات الملفات تؤكد أن copy/move/rename تنفذ filesystem effect ثم تحفظ حالة الخطوة في SQLite؛ لا توجد durable intent أو source/destination fingerprints. PR #57 يمنع replay العمياني ويوقف المهمة للمراجعة فقط، ولا يحقق recovery تلقائيًا.
+- لا تغيير كود جديد في هذا التشغيل؛ لم أبدأ تنفيذ intent recovery الواسع لأن استرداد النسخ الجزئي للمجلدات دون manifest وبصمات لكل عنصر قد يصنف أثرًا جزئيًا على أنه مكتمل. يجب إبقاء السلوك المحافظ حتى توفر طبقة قابلة للاختبار وحالات applied/not-applied/conflict/uncertain واختبارات fault injection.
+- بحث رسمي بتاريخ 2026-12-27: توثيق llama.cpp يثبت أن llama-server يدعم Windows ويشغّل ملفات GGUF محلية، ولا يبرر ذلك تغيير runtime أو النموذج دون benchmark على i5-4300U. توثيق GitHub الحالي يعرض checkout@v6 وsetup-node@v7، وتوثيق cache يذكر أن cache@v5 يتطلب runner 2.327.1 على الأقل؛ لذلك لا تُرقّى actions بصورة جماعية دون فحص توافق كل action وبيئة runner، خصوصًا MSVC action.
+
+### الحالة بعد التحقق
+- **منفذ:** إصلاح سلامة ملف Qwen والتحقق منه قبل الاستخدام، واختبار Regression.
+- **مختبر:** أحدث head لـ PR #59 اجتاز Windows CI؛ 14/14 Rust tests؛ Qwen smoke inference؛ frontend build؛ NSIS build؛ artifact upload.
+- **مقترح / مفتوح:** durable file-operation intent/fingerprint recovery وfault injection؛ تحديث Actions بشكل مستقل بعد التحقق من التوافق.
+- **BLOCKED:** clean install وoffline restart وRTL end-to-end وRAM/startup/token throughput على HP EliteBook 840 G1؛ لم يُستخدم جهاز المستخدم.
+- **مكتمل:** لا يوجد قبول منتج نهائي أو Release دائم؛ PRs ما زالت Draft وغير مدمجة.
+- **متاح للتنزيل:** Artifact مؤقت `17977441903` حتى 2027-01-10 13:03:49 UTC.
+- **ما يحتاجه المستخدم:** لا شيء حاليًا.
+- لا كتابة إلى main، لا merge، لا Release، ولا production deployment.
+
+
+## تحقق مستقل — 2026-12-28
+
+### المرجع والنطاق
+- تمت قراءة AbanoubAI_Master_Project.md من مكتبة المستخدم؛ الملف الموجود في المكتبة محدث في 2026-12-23، وآخر حالة داخلية موثقة فيه 23 ديسمبر. تمت قراءة سجل اليوم من فرع `fix/qwen-model-integrity-20261226` قبل أي كتابة.
+- النطاق الفعال ثابت: تطبيق Windows محلي Offline-first، شات رئيسي بسيط، نموذج Qwen محلي واحد، محادثات محفوظة، ووكيل Windows آمن قابل للاستئناف. لا إعادة لإدخال multi-agent أو Android أو الخدمات السحابية كمتطلبات للإصدار الحالي.
+
+### حالة GitHub وسلسلة PRs
+- PR #57: Open / Draft / Unmerged؛ الفرع `fix/agent-file-recovery-guard-20261220`، head `27ee8803dcfce6f5481864cfcf0f465839671116`، base هو `test/pinned-backup-roundtrip-20261219` عند `f4509ef08e692f1c3cdfe3bd4b2ecbc8be46785f`.
+- PR #58: Open / Draft / Unmerged؛ الفرع `feat/separate-model-download-20261223`، head `c6b637dbc8e2bf1892545bd7b0f06670bfcc7879`، base هو PR #57 head `27ee8803dcfce6f5481864cfcf0f465839671116`.
+- PR #59: Open / Draft / Unmerged؛ الفرع `fix/qwen-model-integrity-20261226`، head `f0f52c67d7e1a1ed81c90f810e5cde835d5e2b91`، base هو PR #58 head `c6b637dbc8e2bf1892545bd7b0f06670bfcc7879`.
+- لم تُسجّل reviews أو review threads على PRs #57 و#58 و#59 في الفحص الحالي. لم يحدث merge أو Release أو production deployment، ولم تُكتب تغييرات إلى main.
+
+### CI وArtifact — PR #59
+- أحدث Windows PR workflow تم العثور عليه على head `f0f52c67d7e1a1ed81c90f810e5cde835d5e2b91`: run [52151567595](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/52151567595)، مكتمل Success؛ Windows job `161263462833` مكتمل Success.
+- الخطوات المؤكدة من job steps/logs: بناء llama-server، تجهيز CPU runtime، تنزيل Qwen إلى مجلد CI المؤقت، Qwen local inference smoke test، بناء frontend، Rust tests، فحص استبعاد GGUF من مدخلات المثبت، بناء NSIS ورفع Artifact. خطوة نشر Release كانت Skipped.
+- سجل Rust الفعلي: `14 passed; 0 failed`. اختبار `rejects_same_size_model_with_wrong_sha256` ضمن الاختبارات الناجحة. Qwen smoke inference أعاد `جاهز` بعد التحقق من النموذج بالحجم `396704672 bytes` وبصمة SHA-256 المثبتة.
+- Artifact الحالي لهذا التشغيل: ID `17994095588`، الاسم `abanoubai-windows-local-chat`، الحجم `6454663 bytes`، digest `sha256:62036019ab656663b804c1ad4bc385dfab2e9e981938d298a97c7f6743feac14`، ينتهي `2027-01-10T18:38:03Z`. رابط: https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/52151567595/artifacts/17994095588. هذا Actions artifact مؤقت وليس GitHub Release، والمثبت لا يحتوي نموذج Qwen.
+- ظهر تحذير غير مانع: `actions/cache@v4`, `actions/checkout@v4`, `actions/setup-node@v4`, `actions/upload-artifact@v4` و`ilammy/msvc-dev-cmd@v1` ما زالت تستهدف Node 20 ويجبرها runner على Node 24. لم يفشل البناء بسبب التحذير. GitHub أعلن إزالة Node 20 من runners بتاريخ 2026-09-23؛ يلزم ترقية first-party actions في تغيير مستقل بعد مراجعة متطلبات runner، ولا تُرقّى MSVC action إلى إصدار غير مثبت.
+- CI يثبت بناء المثبت واختبار inference على runner؛ لا يثبت clean install أو offline restart على HP.
+
+### إعادة فحص استرداد عمليات الملفات
+- أُعيد فحص PR #57 head `27ee8803dcfce6f5481864cfcf0f465839671116` وملف `desktop-app/src/main.rs`.
+- الأدوات `copy_computer_file`, `move_computer_file`, `rename_computer_file` ما زالت تنفذ أثر filesystem مباشرة ثم تحفظ نتيجة خطوة الوكيل في SQLite. الحارس الحالي يحد المحاولات إلى محاولة واحدة ويمنع blind replay بعد نتيجة غير مؤكدة؛ لا توجد durable intent مرتبطة بـ task/step ولا source/destination fingerprints أو fault-injection recovery test.
+- PR #57 head له Windows CI run [50799297296](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50799297296) مكتمل Success؛ job `156769068749` نجح في البناء وQwen smoke test وfrontend وRust tests وNSIS ورفع artifact. Rust tests في ذلك التشغيل: `11 passed; 0 failed`. لكنه اختبار لفرع الحارس المحافظ، وليس دليلًا على durable intent/fingerprint recovery.
+- لم أكرر المرحلة الثانية ولم أعد تنفيذ حارس PR #57. لا يوجد تغيير برمجي جديد لعمليات الملفات في هذا التشغيل. التصميم التالي يجب أن يفصل طبقة filesystem عن Tauri/SQLite ويضيف intent durable قبل الأثر، بصمات streaming، حالات applied/not-applied/conflict/uncertain واختبارات fault injection. تبقى المجلدات خارج الاسترداد الآلي حتى وجود manifest واختبارات partial-copy.
+
+### بحث تقني حديث — 2026-12-28
+- GitHub أعلن رسميًا أن Node.js 20 لم يعد متاحًا على Actions runners منذ 2026-09-23: https://github.blog/changelog/2026-09-23-node-20-is-no-longer-available-in-github-actions/
+- توثيق setup-node الحالي يعرض `actions/setup-node@v7` ويذكر ترقية action إلى Node 24 ومتطلب runner `v2.327.1` أو أحدث: https://github.com/actions/setup-node/blob/main/README.md
+- توثيق llama.cpp يثبت تشغيل `llama-server.exe` على Windows مع ملف GGUF محلي والاستماع الافتراضي على loopback `127.0.0.1`: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+- لا توجد من هذه المصادر حجة لتبديل Qwen أو llama.cpp في هذا التشغيل. لا توجد نتائج benchmark على HP EliteBook 840 G1.
+
+### الحالة
+- **منفذ:** لا تغيير كود جديد؛ تم تحديث سجل التنفيذ فقط بأدلة GitHub الحالية ونتائج CI وArtifact والتحذير والعائق الفعلي.
+- **مختبر:** PR #59 head الحالي على Windows CI؛ 14/14 Rust tests؛ Qwen CPU smoke inference؛ frontend build؛ NSIS build وArtifact upload. PR #57 head اجتاز CI سابقًا بـ 11/11 Rust tests، لكن ذلك لا يختبر durable recovery.
+- **مقترح / مفتوح:** durable file-operation intent/fingerprint recovery؛ fault-injection tests؛ تحديث Actions المتوافقة مع Node 24 في تغيير مستقل.
+- **BLOCKED:** clean install، offline restart، RTL end-to-end، RAM/startup/token throughput على HP الفعلي؛ لم يتم استخدام جهاز المستخدم.
+- **مكتمل:** لا يوجد قبول منتج نهائي أو Release دائم؛ PRs #57–#59 ما زالت Draft وغير مدمجة.
+- **متاح للتنزيل:** Artifact #17994095588 حتى 2027-01-10 18:38:03 UTC، مؤقت وليس Release؛ النموذج يحتاج تنزيلًا منفصلًا أول مرة.
+- **العائق التالي:** تنفيذ طبقة durable intent قابلة للاختبار دون تجاوز الحارس الحالي أو تكرار المرحلة الثانية.
+- **ما يحتاجه المستخدم:** لا شيء حاليًا.
+- لا main write، لا merge، لا Release، ولا production deployment.
+
+
+### استكمال التحقق من سلسلة CI
+- PR #58 base head `c6b637dbc8e2bf1892545bd7b0f06670bfcc7879`: Windows PR run [51826508171](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/51826508171) مكتمل Success؛ Push CI run [51826503273](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/51826503273) مكتمل Success. ظهر Push run أحدث بالمعرف `51987495091` لكنه Cancelled؛ لا يُصنف فشل اختبار ولا يستبدل نتيجة PR workflow الناجحة.
+- PR #57 head `27ee8803dcfce6f5481864cfcf0f465839671116`: run [50799297296](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50799297296) مكتمل Success؛ job `156769068749` نجح في بناء llama-server، Qwen smoke inference، frontend، Rust tests، NSIS ورفع artifact. سجل Rust `11 passed; 0 failed`. هذا لا يثبت الاسترداد بالبصمات.
+
+
+## تحقق مستقل — 2026-12-29
+
+### مراجعة المرجع والحالة الحالية
+- تمت قراءة AbanoubAI_Master_Project.md من مكتبة المستخدم (آخر حالة داخل الملف 2026-12-23) وقراءة هذا السجل من فرع `fix/qwen-model-integrity-20261226` قبل اتخاذ القرار.
+- النطاق المعتمد لم يتغير: تطبيق Windows محلي Offline-first، شات رئيسي، نموذج Qwen محلي واحد، محادثات محفوظة، ووكيل Windows آمن قابل للاستئناف.
+- PR #57 و#58 و#59 ما زالت Open / Draft / Unmerged وفق بيانات GitHub. لا توجد Reviews أو Review Threads مسجلة على هذه الطلبات. PR #60 غير موجود (GitHub 404). لم يحدث merge أو Release أو production deployment، ولم تتم كتابة إلى main.
+
+### أحدث Windows CI وArtifact
+- تم العثور على workflow run [52358523274](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/52358523274)، على head commit `2ec9ed27ba875497a772cb26c85a256f7eb42a76` (تحديث توثيق على فرع PR #59). اكتمل Windows job `161944288332` بحالة Success.
+- الخطوات المؤكدة: checkout، إعداد Node/Rust/MSVC، بناء llama-server CPU، تجهيز runtime، تنزيل Qwen إلى مجلد CI مؤقت، Qwen local inference smoke test، frontend build، Rust tests، فحص استبعاد GGUF من مدخلات المثبت، NSIS build وArtifact upload. نشر GitHub Release كان Skipped.
+- سجل الاختبار الكامل: `14 passed; 0 failed`، ومن ضمنها `model_download_tests::rejects_same_size_model_with_wrong_sha256`.
+- Artifact ID `18077227899`، الحجم `6,454,002 bytes`، digest `sha256:884a28013c96bf503095f04eb5ed249034cc411fbacaaaf3637595b7a2d952a8`، ينتهي `2027-01-11T18:42:00Z`. [رابط Artifact](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/52358523274/artifacts/18077227899). هذا ملف مؤقت وليس Release دائمًا، ولا يحتوي نموذج Qwen.
+- قراءة سجل job أظهرت تحذيرًا صريحًا أن `actions/cache@v4`, `actions/checkout@v4`, `actions/setup-node@v4`, `actions/upload-artifact@v4` و`ilammy/msvc-dev-cmd@v1` تستهدف Node 20 ويجبرها runner على Node 24. لم يفشل job بسبب التحذير. كما ظهرت تحذيرات Node عن `punycode` و`url.parse()` أثناء رفع Artifact؛ لم يظهر فشل رفع.
+
+### إعادة فحص عائق استرداد عمليات الملفات
+- تمت مقارنة كود `desktop-app/src/main.rs` على فرع `fix/agent-file-intent-recovery-20261224` مع فرع PR #59. فرع intent ما زال يستخدم حارس `RECOVERY_BLOCKED:` وحدّ محاولة واحدة لعمليات copy/move/rename، ولا يحتوي durable intent أو source/destination fingerprints أو آلية fault-injection recovery. وجود اسم الفرع لا يثبت التنفيذ.
+- بصمة Git blob للملف على فرع intent هي `ddfc4f88a2ce2ef4aa5961461e5370e1d0c386c7`، وعلى فرع PR #59 هي `e86987577d3c9753ca0cb8c3745406e9f3fa3b63`. الفرع intent لا يتضمن إصلاح سلامة Qwen اللاحق، ولا يوجد PR #60 مرتبط به؛ لا يُنصح بالبناء عليه دون إعادة تأسيسه على سلسلة PR الحالية ومراجعة الفروقات.
+- في PR #59، `ensure_server` يتحقق من سلامة الملف عبر SHA-256 قبل بدء llama-server، و`list_models` يستخدم cache مرتبطًا بحجم الملف ووقت تعديله. لا توجد حاجة لإعادة تنفيذ إصلاح Qwen.
+- عائق file recovery ما زال حقيقيًا: filesystem effect يحدث قبل تحديث حالة SQLite، والحارس الحالي يوقف replay غير المؤكد ولا يستعيد النتيجة تلقائيًا. لم أجرِ تغييرًا برمجيًا لهذا المسار لأن التنفيذ الآمن يحتاج فصلًا قابلًا للاختبار، intent durable قبل الأثر، بصمات موثوقة، وتمثيل partial-copy/conflict/uncertain؛ لا يُسمح باعتبار وجود الوجهة وحده نجاحًا أو overwrite لوجهة موجودة.
+
+### تحديث معلومات GitHub Actions من المصادر الرسمية — 2026-12-29
+- GitHub أكد أن Node 20 أزيل من runners بتاريخ 2026-09-23: https://blog.github.com/changelog/2026-09-23-node-20-is-no-longer-available-in-github-actions/ .
+- التوثيق الرسمي الحالي يوضح أن `actions/checkout@v7` و`actions/setup-node@v7` متاحان، وأن setup-node v7 يعمل على Node 24: https://github.com/actions/checkout/releases وhttps://github.com/actions/setup-node/blob/main/README.md .
+- `actions/cache@v5` يعمل على Node 24 ويتطلب Runner `2.327.1` أو أحدث: https://github.com/actions/cache .
+- `actions/upload-artifact@v7` متاح، ويستخدم Node 24؛ صفحة الحزمة الحالية تعرض الإصدار `7.0.2`: https://github.com/actions/upload-artifact/blob/main/package.json .
+- upstream `ilammy/msvc-dev-cmd` ما زال لديه طلبات ترحيل Node 24 مفتوحة (#104 و#106)، ولا يوجد في البحث دليل على إصدار منشور يحل التحذير؛ لذلك لم أرفع هذا الاعتماد إلى commit أو إصدار غير مثبت: https://github.com/ilammy/msvc-dev-cmd/pulls .
+- لم أغير workflow في هذا التشغيل؛ ترقية actions يجب أن تكون PR منفصلة مع توافق upload/download-artifact ونسخة Runner واختبار Windows كامل.
+
+### الحالة بعد هذا التشغيل
+- **منفذ:** توثيق أدلة CI الجديدة، artifact الحالي، حالة فروع/PRs، ونتيجة مراجعة فرع intent في سجل اليوم.
+- **مختبر:** Windows CI على run `52358523274`؛ Rust tests `14/14`؛ Qwen smoke inference؛ frontend build؛ NSIS build؛ artifact upload.
+- **مقترح / مفتوح:** إعادة تأسيس مسار durable file intent على أحدث سلسلة PR، ثم fault-injection tests؛ ترقية first-party Actions في تغيير مستقل بعد تدقيق التوافق.
+- **BLOCKED:** clean install، offline restart، RTL end-to-end، وقياسات RAM/startup/token throughput على HP EliteBook 840 G1؛ لم يتم استخدام جهاز المستخدم.
+- **مكتمل:** لا يوجد قبول منتج نهائي أو Release دائم.
+- **متاح للتنزيل:** Artifact `18077227899` مؤقت حتى 2027-01-11T18:42:00Z؛ ليس Release، والنموذج يُنزّل منفصلًا.
+- **العائق التالي:** durable file-operation recovery الآمن؛ الفرع الحالي المسمى intent لا يحتوي التنفيذ المطلوب ويحتاج إعادة تأسيس قبل متابعة التطوير.
+- **ما يحتاجه المستخدم:** لا شيء حاليًا.
+- لا main write، لا merge، لا Release، ولا production deployment.
+
+
+## تحقق مستقل — 2026-12-30
+
+### المرجع والحالة الحالية
+- تمت قراءة ملف `AbanoubAI_Master_Project.md` من Library قبل الفحص؛ النطاق المعتمد ما زال Windows Offline-first، شات رئيسي، Qwen محلي واحد، محادثات محفوظة، ووكيل Windows آمن قابل للاستئناف.
+- تمت قراءة هذا السجل من فرع `fix/qwen-model-integrity-20261226` قبل التحديث.
+- GitHub يعرض PRs #57 و#58 و#59 كـ Open / Draft / Unmerged. لا توجد مراجعات أو review threads مسجلة على #57 و#58 و#59. لم يحدث merge أو Release أو production deployment أو كتابة إلى main.
+- PR #59 head قبل تحديث التوثيق: `0edecdadde8d3acc17c4327acae7d714d5259998`; base PR #58 عند `c6b637dbc8e2bf1892545bd7b0f06670bfcc7879`.
+- PR #58 head هو `c6b637dbc8e2bf1892545bd7b0f06670bfcc7879`; PR #57 head هو `27ee8803dcfce6f5481864cfcf0f465839671116`.
+
+### CI وArtifact — تحقق جديد
+- Workflow run [52589630746](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/52589630746) مرتبط مباشرةً بـ PR #59 head `0edecdadde8d3acc17c4327acae7d714d5259998`، event `pull_request`، Completed / Success.
+- Windows job `162727453442` مكتمل Success. كل خطوات البناء والاختبار والتعبئة نجحت: llama-server CPU build، runtime staging، تنزيل Qwen إلى Runner Temp للاختبار، Qwen local inference smoke test، frontend build، Rust tests، فحص استبعاد GGUF من المثبت، NSIS build ورفع Artifact. خطوة نشر Release كانت Skipped.
+- سجل Rust الفعلي: `14 passed; 0 failed`. اختبار `model_download_tests::rejects_same_size_model_with_wrong_sha256` ناجح. Qwen smoke inference أعاد `جاهز` بعد التحقق من حجم `396704672 bytes` وبصمة SHA-256 المثبتة.
+- Artifact الجديد: ID `18174498480`، الاسم `abanoubai-windows-local-chat`، الحجم `6463275 bytes`، digest `sha256:5aafff12e9948a1c0e40f4697f3dfc894188e065a084eb969f866c2c066e1eb3`، ينتهي `2027-01-12T19:01:16Z`. [رابط التنزيل المؤقت](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/52589630746/artifacts/18174498480). ليس GitHub Release ولا يحتوي نموذج Qwen.
+- تحذير job الفعلي: `actions/cache@v4`, `actions/checkout@v4`, `actions/setup-node@v4`, `actions/upload-artifact@v4` و`ilammy/msvc-dev-cmd@v1` ما زالت تستهدف Node 20 ويجبرها runner على Node 24. لم يفشل job بسبب التحذير؛ لم تُغيّر الإصدارات في هذا التحديث.
+- PR #57 head run [50799297296](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/50799297296) مكتمل Success؛ PR #58 head run [51826508171](https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/51826508171) مكتمل Success. نجاحهما لا يثبت durable file recovery.
+
+### إعادة تدقيق فرع استرداد الملفات
+- الفرع `fix/agent-file-intent-recovery-20261224` موجود، لكنه ليس PR #60 ولا يحتوي تنفيذ durable intent في ملف `desktop-app/src/main.rs`.
+- ملف التنفيذ على هذا الفرع blob SHA `ddfc4f88a2ce2ef4aa5961461e5370e1d0c386c7`. المراجعة النصية لم تجد رموزًا أو أعمدة باسم durable operation intent أو source/destination fingerprints؛ الموجود هو حارس `RECOVERY_BLOCKED:` وحد محاولة واحدة لعمليات copy/move/rename.
+- مقارنة الفرع بفرع PR #57 تظهر أنه ahead بـ18 commits و6 ملفات متغيرة، لذلك لا يصح وصف الفرعين بأنهما متطابقان بالكامل. لكن ملف التنفيذ الحالي على فرع intent لا يحقق الاسترداد بالبصمات.
+- السبب الجذري لم يتغير: أثر filesystem يحدث قبل تحديث حالة SQLite. لا توجد معاملة ذرية تجمع الاثنين. الحارس يمنع replay غير المؤكد لكنه لا يقرر تلقائيًا هل العملية اكتملت أو لم تبدأ.
+- لم أكتب كود استرداد تلقائي في هذا التشغيل؛ يتطلب التصميم intent durable قبل الأثر، حالات صريحة، بصمات موثوقة، معالجة partial-copy/conflict، واختبارات fault injection. لا يُسمح باعتبار وجود الوجهة وحده نجاحًا أو overwrite لوجهة موجودة.
+
+### مراجعة النموذج والوثائق
+- PR #59 يتضمن تحقق SHA-256 متدفقًا بذاكرة ثابتة 1 MiB؛ cache في `list_models` مربوط بحجم الملف ووقت تعديله، و`ensure_server` يعيد تحققًا كاملًا قبل بدء عملية جديدة. لا حاجة لإعادة تنفيذ إصلاح Qwen.
+- Master ما زال يذكر Qwen2.5 0.5B في القرار التاريخي، بينما manifest والكود وCI الحالي تستخدم Unsloth Qwen3 0.6B. التعارض غير محسوم؛ لم أغيّر النموذج أو نص القرار.
+- المصدر الرسمي لـGitHub يؤكد إزالة Node 20 من Actions runners في 2026-09-23: https://blog.github.com/changelog/2026-09-23-node-20-is-no-longer-available-in-github-actions/
+- وثائق llama.cpp الحالية توضح تشغيل `llama-server.exe` بملف GGUF محلي على Windows، والاستماع الافتراضي على loopback: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+
+### الحالة بعد هذا التشغيل
+- **منفذ:** تحديث سجل اليوم بالأدلة الحالية ونتائج CI وArtifact والعائق الفعلي.
+- **مختبر:** PR #59 head `0edecdad...` على Windows CI؛ 14/14 Rust tests؛ Qwen local inference؛ frontend build؛ NSIS build وArtifact upload.
+- **مقترح / مفتوح:** إعادة تأسيس تنفيذ durable intent على أحدث سلسلة PR ثم fault-injection tests؛ ترقية Actions في تغيير منفصل بعد التحقق من توافق كل action.
+- **BLOCKED:** clean install، offline restart، RTL end-to-end، وقياسات RAM/startup/token throughput على HP EliteBook 840 G1؛ لم يُستخدم جهاز المستخدم.
+- **مكتمل:** لا يوجد قبول منتج نهائي أو Release دائم؛ PRs ما زالت Draft وغير مدمجة.
+- **متاح للتنزيل:** Artifact `18174498480` مؤقت حتى 2027-01-12T19:01:16Z؛ النموذج يُنزّل منفصلًا.
+- **العائق التالي:** durable file-operation recovery الآمن؛ فرع intent الحالي لا يحتوي التنفيذ المطلوب.
+- **ما يحتاجه المستخدم:** لا شيء حاليًا.
+- لا main write، لا merge، لا Release، ولا production deployment.

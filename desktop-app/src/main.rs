@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::Mutex,
-    time::Duration,
+    time::{Duration, SystemTime},
     io::{Read, Write},
 };
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -60,6 +60,8 @@ const MODELS: [ModelSpec; 1] = [
 #[derive(Default)]
 struct RuntimeState {
     children: Mutex<HashMap<String, Child>>,
+    // Cache integrity checks only while the file's size and modification time stay unchanged.
+    verified_models: Mutex<HashMap<String, (u64, SystemTime)>>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -344,14 +346,52 @@ fn model_size_valid(actual: u64, expected: u64) -> bool {
     actual == expected
 }
 
+fn model_content_integrity_valid<R: Read>(mut source: R, expected_size: u64, expected_sha256: &str) -> std::io::Result<bool> {
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 1024 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = source.read(&mut buffer)?;
+        if n == 0 { break; }
+        total = total.saturating_add(n as u64);
+        if total > expected_size { return Ok(false); }
+        hasher.update(&buffer[..n]);
+    }
+    if total != expected_size { return Ok(false); }
+    Ok(hex::encode(hasher.finalize()).eq_ignore_ascii_case(expected_sha256))
+}
+
+fn model_file_integrity_valid(path: &Path, model: &ModelSpec) -> bool {
+    let Some(expected_sha256) = model.sha256 else { return false; };
+    let Ok(metadata) = fs::metadata(path) else { return false; };
+    if !model_size_valid(metadata.len(), model.bytes) { return false; }
+    let Ok(source) = fs::File::open(path) else { return false; };
+    model_content_integrity_valid(source, model.bytes, expected_sha256).unwrap_or(false)
+}
+
+fn model_file_fingerprint(path: &Path) -> Option<(u64, SystemTime)> {
+    let metadata = fs::metadata(path).ok()?;
+    Some((metadata.len(), metadata.modified().ok()?))
+}
+
 #[tauri::command]
 fn list_models(app: AppHandle, state: State<'_, RuntimeState>) -> Result<Vec<ModelInfo>, String> {
     let (_, dir) = app_dirs(&app)?;
     let active = state.children.lock().map_err(|e| e.to_string())?.keys().cloned().collect::<Vec<_>>();
-    Ok(MODELS.iter().map(|m| ModelInfo {
-        id: m.id, name: m.name, filename: m.filename, bytes: m.bytes, license: m.license,
-        downloaded: model_path(&dir, m).metadata().map(|x| model_size_valid(x.len(), m.bytes)).unwrap_or(false),
-        active: active.iter().any(|id| id == m.id),
+    let mut verified = state.verified_models.lock().map_err(|e| e.to_string())?;
+    Ok(MODELS.iter().map(|m| {
+        let path = model_path(&dir, m);
+        let fingerprint = model_file_fingerprint(&path);
+        let downloaded = match fingerprint {
+            Some(ref current) if verified.get(m.id) == Some(current) => true,
+            Some(current) if model_file_integrity_valid(&path, m) => { verified.insert(m.id.to_string(), current); true },
+            _ => { verified.remove(m.id); false },
+        };
+        ModelInfo {
+            id: m.id, name: m.name, filename: m.filename, bytes: m.bytes, license: m.license,
+            downloaded,
+            active: active.iter().any(|id| id == m.id),
+        }
     }).collect())
 }
 
@@ -362,11 +402,17 @@ fn content_range_start(value: &str) -> Option<u64> {
 }
 
 #[tauri::command]
-async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
+async fn download_model(app: AppHandle, state: State<'_, RuntimeState>, id: String) -> Result<(), String> {
     let model = spec(&id)?;
     let (_, dir) = app_dirs(&app)?;
     let final_path = model_path(&dir, model);
-    if final_path.metadata().map(|m| model_size_valid(m.len(), model.bytes)).unwrap_or(false) { return Ok(()); }
+    if model_file_integrity_valid(&final_path, model) {
+        if let Some(fingerprint) = model_file_fingerprint(&final_path) {
+            state.verified_models.lock().map_err(|e| e.to_string())?.insert(id.clone(), fingerprint);
+        }
+        return Ok(());
+    }
+    state.verified_models.lock().map_err(|e| e.to_string())?.remove(&id);
 
     // Keep a partial file between attempts. The pinned model revision makes Range retries deterministic.
     let temp = dir.join(format!("{}.download", model.filename));
@@ -455,6 +501,9 @@ async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
     let conn = db(&app)?;
     conn.execute("INSERT OR REPLACE INTO model_registry(id,file_name,bytes,sha256,revision) VALUES(?1,?2,?3,?4,?5)",
         params![model.id, model.filename, model.bytes, digest, model.revision]).map_err(|e| e.to_string())?;
+    if let Some(fingerprint) = model_file_fingerprint(&final_path) {
+        state.verified_models.lock().map_err(|e| e.to_string())?.insert(id, fingerprint);
+    }
     Ok(())
 }
 
@@ -475,9 +524,6 @@ async fn ensure_server(app: &AppHandle, state: &RuntimeState, id: &str) -> Resul
     let port = port_for(id)?;
     let (_, dir) = app_dirs(app)?;
     let path = model_path(&dir, model);
-    if !path.metadata().map(|m| model_size_valid(m.len(), model.bytes)).unwrap_or(false) {
-        return Err(format!("نزّل نموذج {} أولًا من مدير النماذج", model.name));
-    }
     let running = {
         let mut children = state.children.lock().map_err(|e| e.to_string())?;
         let exited = children.get_mut(id)
@@ -487,6 +533,13 @@ async fn ensure_server(app: &AppHandle, state: &RuntimeState, id: &str) -> Resul
         children.contains_key(id)
     };
     if !running {
+        if !model_file_integrity_valid(&path, model) {
+            if let Ok(mut verified) = state.verified_models.lock() { verified.remove(id); }
+            return Err(format!("ملف نموذج {} غير مكتمل أو فشل التحقق من SHA-256. أعد تنزيل النموذج قبل تشغيله.", model.name));
+        }
+        if let Some(fingerprint) = model_file_fingerprint(&path) {
+            state.verified_models.lock().map_err(|e| e.to_string())?.insert(id.to_string(), fingerprint);
+        }
         let exe = server_path(app)?;
         let mut command = Command::new(exe);
         command.arg("--model").arg(&path).arg("--host").arg("127.0.0.1").arg("--port").arg(port.to_string())
@@ -2375,7 +2428,9 @@ mod computer_access_tests {
 
 #[cfg(test)]
 mod model_download_tests {
-    use super::{content_range_start, model_size_valid};
+    use super::{content_range_start, model_content_integrity_valid, model_size_valid};
+    use sha2::{Digest, Sha256};
+    use std::io::Cursor;
 
     #[test]
     fn parses_http_content_range_start_offset() {
@@ -2391,5 +2446,13 @@ mod model_download_tests {
         assert!(model_size_valid(396_704_672, 396_704_672));
         assert!(!model_size_valid(396_704_671, 396_704_672));
         assert!(!model_size_valid(396_704_673, 396_704_672));
+    }
+
+    #[test]
+    fn rejects_same_size_model_with_wrong_sha256() {
+        let expected = hex::encode(Sha256::digest(b"good"));
+        assert!(model_content_integrity_valid(Cursor::new(b"good"), 4, &expected).unwrap());
+        assert!(!model_content_integrity_valid(Cursor::new(b"evil"), 4, &expected).unwrap());
+        assert!(!model_content_integrity_valid(Cursor::new(b"good!"), 4, &expected).unwrap());
     }
 }
