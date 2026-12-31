@@ -815,3 +815,42 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 - **العائق التالي:** durable file-operation recovery الآمن؛ فرع intent الحالي لا يحتوي التنفيذ المطلوب.
 - **ما يحتاجه المستخدم:** لا شيء حاليًا.
 - لا main write، لا merge، لا Release، ولا production deployment.
+
+
+## تحقق مستقل — 2026-12-31
+
+### المرجع والحالة الحالية
+- تمت قراءة AbanoubAI_Master_Project.md من مكتبة المستخدم قبل فحص GitHub، وقراءة سجل هذا الملف من فرع العمل الحالي.
+- النطاق لم يتغير: Windows Offline-first، شات رئيسي، نموذج محلي واحد، محادثات محفوظة، ووكيل Windows آمن قابل للاستئناف.
+- GitHub يعرض PR #57 و#58 و#59 كـ Open / Draft / Unmerged. لم تظهر reviews أو review threads في فحص PRs الثلاثة. لا يوجد دمج أو Release أو production deployment أو كتابة إلى main.
+- PR #59 head قبل هذا التغيير هو f501dc3e28d4dcf7e6d62ecb90482ed8bd6e9256، والـ base هو PR #58 head c6b637dbc8e2bf1892545bd7b0f06670bfcc7879.
+- أنشأت فرع اختبار مستقل test/agent-recovery-guard-regression-20261231 انطلاقًا من PR #59 head؛ لا يتضمن أي تغيير على main.
+
+### أحدث Windows CI مؤكد قبل التغيير
+- Workflow run 52809609080 على PR #59 head f501dc3e28d4dcf7e6d62ecb90482ed8bd6e9256 اكتمل Success.
+- Windows job 163467664221 أكمل بنجاح: llama-server CPU build، runtime staging، تنزيل Qwen إلى مجلد CI المؤقت، Qwen local inference smoke test، frontend build، Rust tests، NSIS installer، ورفع Artifact. نشر Release كان Skipped.
+- Artifact ID 18264374946، الحجم 6,468,398 bytes، SHA-256 3d59354b78ff6f331afbfe034b54c3f4893fa95bf9e3ee9d8d8a4703317532fc، ينتهي 2027-01-13T18:24:07Z. هذا Artifact مؤقت وليس Release دائمًا، ولا يتضمن نموذج Qwen.
+- سجل الرفع يظهر تحذيري Node DEP0040 لـ punycode وDEP0169 لـ url.parse()، بالإضافة إلى تحذير أن checkout@v4 وsetup-node@v4 وcache@v4 وupload-artifact@v4 وilammy/msvc-dev-cmd@v1 تستهدف Node 20 على runner يستخدم Node 24. لم تفشل عملية الرفع؛ لا تزال ترقية MSVC action بحاجة تحقق upstream مستقل.
+
+### إعادة فحص استرداد عمليات الملفات
+- تمت مراجعة desktop-app/src/main.rs على PR #59 head. عمليات copy/move/rename تنفذ أثر filesystem قبل تسجيل نتيجة الخطوة في SQLite.
+- الحارس الحالي يمنع إعادة المحاولة العمياء: file mutations محاولة واحدة، وحالة running بعد crash أو خطأ يحمل RECOVERY_BLOCKED: تتطلب مراجعة. لكنه لا يحتوي durable intent أو source/destination fingerprints أو automatic crash recovery.
+- أضفت في هذا الفرع أربع وحدات Regression tests مباشرةً لدوال الحارس الحالية: منع retry لعمليات الملفات، إيقاف استئناف خطوة ملف بحالة running، إبقاء retries محدودة للأدوات الأخرى، واستمرار منع replay عند وجود RECOVERY_BLOCKED:.
+- هذا اختبار للحماية المحافظة الحالية فقط؛ ليس تنفيذًا لـ durable intent ولا يحل الاسترداد التلقائي. لم أغيّر أدوات الملفات أو الصلاحيات أو allowlist، ولم أضف اعتماديات.
+- التغيير البرمجي commit e82aa065d40700c9394b26bd06685ef815b8bd6b على فرع الاختبار. CI لم يبدأ بعد لحظة تسجيل هذا الإدخال؛ لا تُعلن الاختبارات الجديدة ناجحة قبل اكتمال Windows workflow.
+
+### المصادر العامة التي أُعيد التحقق منها
+- إعلان GitHub الرسمي: Node 20 لم يعد متاحًا على Actions runners منذ 2026-09-23: https://blog.github.com/changelog/2026-09-23-node-20-is-no-longer-available-in-github-actions/
+- توثيق setup-node الحالي يعرض checkout@v7 وsetup-node@v7 وNode 24: https://github.com/actions/setup-node/blob/main/README.md
+- توثيق llama.cpp الرسمي يوضح تشغيل llama-server.exe على Windows مع GGUF محلي: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+
+### الحالة بعد هذا التشغيل
+- منفذ: أربع Regression tests لسياسة الحارس، وتحديث هذا السجل على فرع مستقل مبني على PR #59.
+- مختبر: الأساس قبل التغيير: Windows CI run 52809609080 ناجح؛ اختبارات الفرع الجديد لم تُختبر بعد.
+- مقترح / مفتوح: durable operation intent، بصمات المصدر والوجهة، حالات partial-copy/conflict/uncertain، واختبارات crash fault injection.
+- BLOCKED: clean install، offline restart، RTL end-to-end، وقياسات RAM/startup/throughput على HP الفعلي.
+- مكتمل: لا يوجد قبول منتج نهائي أو Release دائم.
+- متاح للتنزيل: Artifact 18264374946 مؤقت حتى 2027-01-13T18:24:07Z؛ ليس Release، والنموذج يُنزّل منفصلًا.
+- العائق التالي: إكمال CI للتغييرات الأربع، ثم تصميم durable intent على طبقة مستقلة قابلة لاختبارات filesystem/SQLite.
+- ما يحتاجه المستخدم: لا شيء حاليًا.
+- لا main write، لا merge، لا Release، ولا production deployment.
