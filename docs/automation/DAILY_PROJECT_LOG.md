@@ -854,3 +854,33 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 - العائق التالي: إكمال CI للتغييرات الأربع، ثم تصميم durable intent على طبقة مستقلة قابلة لاختبارات filesystem/SQLite.
 - ما يحتاجه المستخدم: لا شيء حاليًا.
 - لا main write، لا merge، لا Release، ولا production deployment.
+
+
+## تحقق مستقل — 2027-01-01
+
+### الحالة الحالية المؤكدة من GitHub
+- تمت إعادة قراءة المرجع الرئيسي من مكتبة المستخدم، ثم فحص المستودع والـ branches والـ PRs والـ commits والـ CI قبل اتخاذ أي إجراء.
+- PR #57 و#58 و#59 ما زالت Open / Draft / Unmerged، وPR #60 أيضًا Open / Draft / Unmerged. PR #60 مبني على head الخاص بـPR #59: `f501dc3e28d4dcf7e6d62ecb90482ed8bd6e9256`. لم تظهر Reviews أو Review Threads على PR #60.
+- default branch `main` ما زال عند commit `a067461fc0902211d8bcc19a87da1669617ce8c1` (commit بتاريخ 2026-12-13). تشغيل Self Maintenance المجدول على main بتاريخ 2027-01-01 انتهى Success، لكن لم يظهر تغيير في head الخاص بـmain؛ لا توجد كتابة جديدة من هذا التشغيل إلى main.
+
+### نتائج PR #60 بعد اكتمال CI
+- Workflow run `53014312524` اكتمل Completed / Success بتاريخ 2026-12-31، على head `6dbb9e1777860a71f580eeaa0d877f1bc9f53677`.
+- Windows job `164151580931` نجح بالكامل: بناء llama-server CPU، تجهيز runtime، تنزيل Qwen إلى مجلد CI المؤقت، local inference smoke test، frontend build، Rust tests، التحقق من استبعاد Qwen من مدخلات المثبت، NSIS build وArtifact upload. خطوة نشر Release كانت Skipped.
+- Rust test output المؤكد: `18 passed; 0 failed`. الاختبارات الأربعة الجديدة ظهرت جميعها `ok`: منع retry لعمليات copy/move/rename، مراجعة الاستئناف لعمليات الملفات المنقطعة، إبقاء retries محدودة للأدوات العادية، واستمرار حظر replay مع `RECOVERY_BLOCKED:`.
+- Artifact الجديد: ID `18349609112`، الحجم `6,464,495 bytes`، SHA-256 للأرشيف `f26f5161fd79cc1c9031bbe29e09da11c46938f8f1825db84ffee5c5f1412655`. هذا Artifact CI مؤقت وليس Release دائمًا؛ Qwen غير مضمّن في المثبت.
+- سجل CI ما زال يعرض تحذير Node 20 forced to Node 24 على checkout@v4 وsetup-node@v4 وcache@v4 وupload-artifact@v4 وilammy/msvc-dev-cmd@v1، إضافة إلى تحذيري DEP0040 وDEP0169 أثناء الرفع. التحذيرات لم تفشل البناء، لكنها بقيت قائمة.
+
+### مراجعة الأمان والنطاق
+- PR #60 يضيف اختبارات فقط إلى `desktop-app/src/main.rs` ويحدّث سجل اليوم؛ لا تغيير في سلوك عمليات الملفات أو allowlist أو صلاحيات Windows أو مخطط SQLite أو الاعتماديات أو اختيار النموذج.
+- الاختبارات تثبت الحماية المحافظة الحالية فقط؛ لا تنفذ Durable Intent أو Source/Destination Fingerprints أو الاسترداد التلقائي بعد crash. لا يُعتبر عائق idempotency محلولًا.
+- لم يُنفذ اختبار على جهاز HP الفعلي؛ clean install وoffline restart وRTL end-to-end وقياسات RAM/startup/token throughput تظل BLOCKED.
+
+### الحالة بعد هذا التشغيل
+- **منفذ:** أربع Regression tests في PR #60، مع توثيق نتيجة CI الفعلية.
+- **مختبر:** Windows CI run `53014312524` ناجح، Rust `18 passed; 0 failed`، Qwen smoke test، frontend، NSIS وArtifact upload.
+- **مقترح / مفتوح:** durable operation intent، بصمات موثوقة، حالات partial-copy/conflict/uncertain، وfault-injection tests.
+- **متاح للتنزيل:** Artifact `18349609112` عبر https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/53014312524/artifacts/18349609112 — مؤقت وليس Release.
+- **مكتمل:** لا يوجد قبول منتج نهائي أو Release دائم.
+- **العائق التالي:** تصميم وتنفيذ durable file-operation recovery في طبقة قابلة للاختبار، دون overwrite أو shell حر.
+- **ما يحتاجه المستخدم:** لا شيء حاليًا.
+- لا main write، لا merge، لا Release، ولا production deployment.
