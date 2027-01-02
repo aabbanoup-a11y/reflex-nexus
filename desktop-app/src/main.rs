@@ -2456,3 +2456,47 @@ mod model_download_tests {
         assert!(!model_content_integrity_valid(Cursor::new(b"good!"), 4, &expected).unwrap());
     }
 }
+
+
+#[cfg(test)]
+mod agent_recovery_guard_tests {
+    use super::{is_non_idempotent_file_tool, max_agent_tool_attempts, needs_file_recovery_review};
+
+    #[test]
+    fn file_mutations_are_never_automatically_retried() {
+        for tool in ["copy_computer_file", "move_computer_file", "rename_computer_file"] {
+            assert!(is_non_idempotent_file_tool(tool), "{tool} must be treated as non-idempotent");
+            assert_eq!(max_agent_tool_attempts(tool), 1, "{tool} must have one attempt");
+        }
+    }
+
+    #[test]
+    fn interrupted_file_mutations_require_manual_recovery_review() {
+        for tool in ["copy_computer_file", "move_computer_file", "rename_computer_file"] {
+            assert!(needs_file_recovery_review("running", tool, ""));
+        }
+    }
+
+    #[test]
+    fn ordinary_tools_keep_bounded_retries() {
+        for tool in ["search_computer_files", "list_computer_files", "read_computer_text_file", "get_system_resources"] {
+            assert!(!is_non_idempotent_file_tool(tool));
+            assert_eq!(max_agent_tool_attempts(tool), 3);
+            assert!(!needs_file_recovery_review("running", tool, ""));
+        }
+    }
+
+    #[test]
+    fn persisted_recovery_marker_blocks_future_replay() {
+        assert!(needs_file_recovery_review(
+            "failed",
+            "copy_computer_file",
+            "RECOVERY_BLOCKED: outcome is uncertain"
+        ));
+        assert!(needs_file_recovery_review(
+            "failed",
+            "read_computer_text_file",
+            "RECOVERY_BLOCKED: explicit operator review required"
+        ));
+    }
+}

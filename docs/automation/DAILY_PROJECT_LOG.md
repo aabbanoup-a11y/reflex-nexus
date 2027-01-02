@@ -815,3 +815,111 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 - **العائق التالي:** durable file-operation recovery الآمن؛ فرع intent الحالي لا يحتوي التنفيذ المطلوب.
 - **ما يحتاجه المستخدم:** لا شيء حاليًا.
 - لا main write، لا merge، لا Release، ولا production deployment.
+
+
+## تحقق مستقل — 2026-12-31
+
+### المرجع والحالة الحالية
+- تمت قراءة AbanoubAI_Master_Project.md من مكتبة المستخدم قبل فحص GitHub، وقراءة سجل هذا الملف من فرع العمل الحالي.
+- النطاق لم يتغير: Windows Offline-first، شات رئيسي، نموذج محلي واحد، محادثات محفوظة، ووكيل Windows آمن قابل للاستئناف.
+- GitHub يعرض PR #57 و#58 و#59 كـ Open / Draft / Unmerged. لم تظهر reviews أو review threads في فحص PRs الثلاثة. لا يوجد دمج أو Release أو production deployment أو كتابة إلى main.
+- PR #59 head قبل هذا التغيير هو f501dc3e28d4dcf7e6d62ecb90482ed8bd6e9256، والـ base هو PR #58 head c6b637dbc8e2bf1892545bd7b0f06670bfcc7879.
+- أنشأت فرع اختبار مستقل test/agent-recovery-guard-regression-20261231 انطلاقًا من PR #59 head؛ لا يتضمن أي تغيير على main.
+
+### أحدث Windows CI مؤكد قبل التغيير
+- Workflow run 52809609080 على PR #59 head f501dc3e28d4dcf7e6d62ecb90482ed8bd6e9256 اكتمل Success.
+- Windows job 163467664221 أكمل بنجاح: llama-server CPU build، runtime staging، تنزيل Qwen إلى مجلد CI المؤقت، Qwen local inference smoke test، frontend build، Rust tests، NSIS installer، ورفع Artifact. نشر Release كان Skipped.
+- Artifact ID 18264374946، الحجم 6,468,398 bytes، SHA-256 3d59354b78ff6f331afbfe034b54c3f4893fa95bf9e3ee9d8d8a4703317532fc، ينتهي 2027-01-13T18:24:07Z. هذا Artifact مؤقت وليس Release دائمًا، ولا يتضمن نموذج Qwen.
+- سجل الرفع يظهر تحذيري Node DEP0040 لـ punycode وDEP0169 لـ url.parse()، بالإضافة إلى تحذير أن checkout@v4 وsetup-node@v4 وcache@v4 وupload-artifact@v4 وilammy/msvc-dev-cmd@v1 تستهدف Node 20 على runner يستخدم Node 24. لم تفشل عملية الرفع؛ لا تزال ترقية MSVC action بحاجة تحقق upstream مستقل.
+
+### إعادة فحص استرداد عمليات الملفات
+- تمت مراجعة desktop-app/src/main.rs على PR #59 head. عمليات copy/move/rename تنفذ أثر filesystem قبل تسجيل نتيجة الخطوة في SQLite.
+- الحارس الحالي يمنع إعادة المحاولة العمياء: file mutations محاولة واحدة، وحالة running بعد crash أو خطأ يحمل RECOVERY_BLOCKED: تتطلب مراجعة. لكنه لا يحتوي durable intent أو source/destination fingerprints أو automatic crash recovery.
+- أضفت في هذا الفرع أربع وحدات Regression tests مباشرةً لدوال الحارس الحالية: منع retry لعمليات الملفات، إيقاف استئناف خطوة ملف بحالة running، إبقاء retries محدودة للأدوات الأخرى، واستمرار منع replay عند وجود RECOVERY_BLOCKED:.
+- هذا اختبار للحماية المحافظة الحالية فقط؛ ليس تنفيذًا لـ durable intent ولا يحل الاسترداد التلقائي. لم أغيّر أدوات الملفات أو الصلاحيات أو allowlist، ولم أضف اعتماديات.
+- التغيير البرمجي commit e82aa065d40700c9394b26bd06685ef815b8bd6b على فرع الاختبار. CI لم يبدأ بعد لحظة تسجيل هذا الإدخال؛ لا تُعلن الاختبارات الجديدة ناجحة قبل اكتمال Windows workflow.
+
+### المصادر العامة التي أُعيد التحقق منها
+- إعلان GitHub الرسمي: Node 20 لم يعد متاحًا على Actions runners منذ 2026-09-23: https://blog.github.com/changelog/2026-09-23-node-20-is-no-longer-available-in-github-actions/
+- توثيق setup-node الحالي يعرض checkout@v7 وsetup-node@v7 وNode 24: https://github.com/actions/setup-node/blob/main/README.md
+- توثيق llama.cpp الرسمي يوضح تشغيل llama-server.exe على Windows مع GGUF محلي: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+
+### الحالة بعد هذا التشغيل
+- منفذ: أربع Regression tests لسياسة الحارس، وتحديث هذا السجل على فرع مستقل مبني على PR #59.
+- مختبر: الأساس قبل التغيير: Windows CI run 52809609080 ناجح؛ اختبارات الفرع الجديد لم تُختبر بعد.
+- مقترح / مفتوح: durable operation intent، بصمات المصدر والوجهة، حالات partial-copy/conflict/uncertain، واختبارات crash fault injection.
+- BLOCKED: clean install، offline restart، RTL end-to-end، وقياسات RAM/startup/throughput على HP الفعلي.
+- مكتمل: لا يوجد قبول منتج نهائي أو Release دائم.
+- متاح للتنزيل: Artifact 18264374946 مؤقت حتى 2027-01-13T18:24:07Z؛ ليس Release، والنموذج يُنزّل منفصلًا.
+- العائق التالي: إكمال CI للتغييرات الأربع، ثم تصميم durable intent على طبقة مستقلة قابلة لاختبارات filesystem/SQLite.
+- ما يحتاجه المستخدم: لا شيء حاليًا.
+- لا main write، لا merge، لا Release، ولا production deployment.
+
+
+## تحقق مستقل — 2027-01-01
+
+### الحالة الحالية المؤكدة من GitHub
+- تمت إعادة قراءة المرجع الرئيسي من مكتبة المستخدم، ثم فحص المستودع والـ branches والـ PRs والـ commits والـ CI قبل اتخاذ أي إجراء.
+- PR #57 و#58 و#59 ما زالت Open / Draft / Unmerged، وPR #60 أيضًا Open / Draft / Unmerged. PR #60 مبني على head الخاص بـPR #59: `f501dc3e28d4dcf7e6d62ecb90482ed8bd6e9256`. لم تظهر Reviews أو Review Threads على PR #60.
+- default branch `main` ما زال عند commit `a067461fc0902211d8bcc19a87da1669617ce8c1` (commit بتاريخ 2026-12-13). تشغيل Self Maintenance المجدول على main بتاريخ 2027-01-01 انتهى Success، لكن لم يظهر تغيير في head الخاص بـmain؛ لا توجد كتابة جديدة من هذا التشغيل إلى main.
+
+### نتائج PR #60 بعد اكتمال CI
+- Workflow run `53014312524` اكتمل Completed / Success بتاريخ 2026-12-31، على head `6dbb9e1777860a71f580eeaa0d877f1bc9f53677`.
+- Windows job `164151580931` نجح بالكامل: بناء llama-server CPU، تجهيز runtime، تنزيل Qwen إلى مجلد CI المؤقت، local inference smoke test، frontend build، Rust tests، التحقق من استبعاد Qwen من مدخلات المثبت، NSIS build وArtifact upload. خطوة نشر Release كانت Skipped.
+- Rust test output المؤكد: `18 passed; 0 failed`. الاختبارات الأربعة الجديدة ظهرت جميعها `ok`: منع retry لعمليات copy/move/rename، مراجعة الاستئناف لعمليات الملفات المنقطعة، إبقاء retries محدودة للأدوات العادية، واستمرار حظر replay مع `RECOVERY_BLOCKED:`.
+- Artifact الجديد: ID `18349609112`، الحجم `6,464,495 bytes`، SHA-256 للأرشيف `f26f5161fd79cc1c9031bbe29e09da11c46938f8f1825db84ffee5c5f1412655`. هذا Artifact CI مؤقت وليس Release دائمًا؛ Qwen غير مضمّن في المثبت.
+- سجل CI ما زال يعرض تحذير Node 20 forced to Node 24 على checkout@v4 وsetup-node@v4 وcache@v4 وupload-artifact@v4 وilammy/msvc-dev-cmd@v1، إضافة إلى تحذيري DEP0040 وDEP0169 أثناء الرفع. التحذيرات لم تفشل البناء، لكنها بقيت قائمة.
+
+### مراجعة الأمان والنطاق
+- PR #60 يضيف اختبارات فقط إلى `desktop-app/src/main.rs` ويحدّث سجل اليوم؛ لا تغيير في سلوك عمليات الملفات أو allowlist أو صلاحيات Windows أو مخطط SQLite أو الاعتماديات أو اختيار النموذج.
+- الاختبارات تثبت الحماية المحافظة الحالية فقط؛ لا تنفذ Durable Intent أو Source/Destination Fingerprints أو الاسترداد التلقائي بعد crash. لا يُعتبر عائق idempotency محلولًا.
+- لم يُنفذ اختبار على جهاز HP الفعلي؛ clean install وoffline restart وRTL end-to-end وقياسات RAM/startup/token throughput تظل BLOCKED.
+
+### الحالة بعد هذا التشغيل
+- **منفذ:** أربع Regression tests في PR #60، مع توثيق نتيجة CI الفعلية.
+- **مختبر:** Windows CI run `53014312524` ناجح، Rust `18 passed; 0 failed`، Qwen smoke test، frontend، NSIS وArtifact upload.
+- **مقترح / مفتوح:** durable operation intent، بصمات موثوقة، حالات partial-copy/conflict/uncertain، وfault-injection tests.
+- **متاح للتنزيل:** Artifact `18349609112` عبر https://github.com/aabbanoup-a11y/reflex-nexus/actions/runs/53014312524/artifacts/18349609112 — مؤقت وليس Release.
+- **مكتمل:** لا يوجد قبول منتج نهائي أو Release دائم.
+- **العائق التالي:** تصميم وتنفيذ durable file-operation recovery في طبقة قابلة للاختبار، دون overwrite أو shell حر.
+- **ما يحتاجه المستخدم:** لا شيء حاليًا.
+- لا main write، لا merge، لا Release، ولا production deployment.
+
+
+
+## تحقق مستقل — 2027-01-02
+
+### مراجعة الحالة الحالية
+- تمت قراءة ملف Master من مكتبة المستخدم (آخر تحديث داخلي ظاهر 20 ديسمبر 2026)، ثم جرى فحص المستودع الحالي والفروع وطلبات الدمج وسجلات CI قبل أي تعديل.
+- المستودع عام، default branch هو `main`. الفروع ذات الصلة ما زالت موجودة: `fix/agent-file-intent-recovery-20261224` و`test/agent-recovery-guard-regression-20261231`.
+- PR #60 ما زال Open / Draft / Unmerged، head هو `62c8ce773edead3a438f5e3cd7feccbd36f30a93`، base هو `f501dc3e28d4dcf7e6d62ecb90482ed8bd6e9256`. لا توجد Reviews أو Review Threads على PR #60.
+- لا يوجد تغيير كود جديد في هذا التشغيل. لم تحدث كتابة إلى main أو merge أو Release أو production deployment.
+
+### أحدث CI مؤكد لـ PR #60
+- Workflow run `53182401756` على head `62c8ce773edead3a438f5e3cd7feccbd36f30a93` اكتمل `completed / success`.
+- Windows job `164688905267` اكتمل بنجاح. سجل الخطوات يثبت نجاح إعداد Runner وcheckout وNode وRust وMSVC، بناء llama-server CPU، تجهيز runtime، تنزيل Qwen إلى مجلد CI المؤقت، local inference smoke test، frontend build، Rust tests، تثبيت Tauri CLI، فحص استبعاد Qwen من مدخلات المثبت، NSIS build ورفع Artifact. خطوة نشر Release كانت `skipped`.
+- سجل Rust الفعلي: `18 passed; 0 failed; 0 ignored`.
+- Artifact الحالي: `18419840573`، الاسم `abanoubai-windows-local-chat`، الحجم `6,465,738 bytes`، SHA-256 `ff3f2fd4edd8d9a00757cade92fc7891c19350be9261809a8862ccabcb5d4c2b`، ينتهي `2027-01-15T18:57:28Z`. هذا Artifact مؤقت من Actions وليس GitHub Release؛ Qwen غير مضمّن ويظل تنزيله الأولي مطلوبًا.
+- تحذير Node 20 ما زال ظاهرًا على checkout@v4 وsetup-node@v4 وcache@v4 وupload-artifact@v4 وilammy/msvc-dev-cmd@v1، مع DEP0040 وDEP0169 من Node أثناء خطوات الرفع. لم تتسبب التحذيرات في فشل هذا التشغيل.
+
+### إعادة تدقيق فرع intent
+- تمت قراءة `desktop-app/src/main.rs` مباشرة من الفرع `fix/agent-file-intent-recovery-20261224`؛ blob SHA هو `ddfc4f88a2ce2ef4aa5961461e5370e1d0c386c7`.
+- لا توجد في هذا الملف بصمات source/destination أو تنفيذ durable operation intent. وجود كلمة intent في الملف لا يثبت تنفيذ الآلية؛ مواضع التنفيذ الفعلية ما زالت تعتمد على `RECOVERY_BLOCKED:` وحماية عدم إعادة المحاولة.
+- دوال copy/move/rename تنفذ أثر filesystem قبل تحديث نتيجة خطوة SQLite. نسخ المجلدات يتم عنصرًا بعنصر؛ الفشل الجزئي قد يترك وجهة جزئية. الوجهة الموجودة تُرفض ولا تُستبدل. لا توجد آلية تلقائية آمنة لتحديد هل الوجهة الجزئية ناتجة عن المحاولة السابقة أو ملف سابق مستقل.
+- لذلك يظل السبب الجذري قائمًا: filesystem وSQLite ليسا معاملة ذرية واحدة، والفرع المسمى intent لا يحتوي intent durable أو fingerprints أو recovery fault-injection tests. لا يتم اعتبار العائق محلولًا.
+
+### مراجعة عامة للمصادر
+- GitHub أعلن إزالة Node 20 من Actions runners في 2026-09-23: https://blog.github.com/changelog/2026-09-23-node-20-is-no-longer-available-in-github-actions/
+- توثيق llama.cpp الرسمي يبين تشغيل `llama-server.exe` على Windows مع GGUF محلي، والاستماع الافتراضي على loopback `127.0.0.1:9931`: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+- نتائج البحث الحالية تؤكد استمرار توفر Windows x64 CPU ضمن إصدارات llama.cpp؛ هذا لا يثبت اختبارًا على جهاز HP: https://github.com/ggml-org/llama.cpp/releases
+
+### الحالة بعد هذا التشغيل
+- **منفذ:** توثيق حالة CI الجديدة وArtifact والتحقيق في فرع intent.
+- **مختبر:** CI run `53182401756` ناجح؛ Rust `18 passed; 0 failed`؛ llama-server CPU، Qwen smoke inference، frontend، NSIS ورفع Artifact.
+- **مقترح / مفتوح:** تنفيذ durable intent + source/destination fingerprints + explicit partial/conflict states + crash fault-injection tests على فرع مستقل مبني على أحدث سلسلة الكود.
+- **BLOCKED:** clean install، offline restart، RTL end-to-end، RAM/startup/throughput على HP EliteBook 840 G1؛ لم يُستخدم جهاز المستخدم.
+- **مكتمل:** لا يوجد قبول نهائي للمنتج ولا Release دائم.
+- **متاح للتنزيل:** Artifact `18419840573` حتى `2027-01-15T18:57:28Z`؛ مؤقت وليس Release.
+- **العائق التالي:** تصميم آلية استرداد ملفات لا تعتمد على وجود الوجهة وحده ولا تستبدل ملفات سابقة، ثم اختبارات crash injection.
+- **ما يحتاجه المستخدم:** لا شيء حاليًا.
+- لا main write، لا merge، لا Release، ولا production deployment.
