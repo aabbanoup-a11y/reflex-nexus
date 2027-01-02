@@ -884,3 +884,42 @@ Harden idempotent recovery of Windows agent file operations (copy/move/rename). 
 - **العائق التالي:** تصميم وتنفيذ durable file-operation recovery في طبقة قابلة للاختبار، دون overwrite أو shell حر.
 - **ما يحتاجه المستخدم:** لا شيء حاليًا.
 - لا main write، لا merge، لا Release، ولا production deployment.
+
+
+
+## تحقق مستقل — 2027-01-02
+
+### مراجعة الحالة الحالية
+- تمت قراءة ملف Master من مكتبة المستخدم (آخر تحديث داخلي ظاهر 20 ديسمبر 2026)، ثم جرى فحص المستودع الحالي والفروع وطلبات الدمج وسجلات CI قبل أي تعديل.
+- المستودع عام، default branch هو `main`. الفروع ذات الصلة ما زالت موجودة: `fix/agent-file-intent-recovery-20261224` و`test/agent-recovery-guard-regression-20261231`.
+- PR #60 ما زال Open / Draft / Unmerged، head هو `62c8ce773edead3a438f5e3cd7feccbd36f30a93`، base هو `f501dc3e28d4dcf7e6d62ecb90482ed8bd6e9256`. لا توجد Reviews أو Review Threads على PR #60.
+- لا يوجد تغيير كود جديد في هذا التشغيل. لم تحدث كتابة إلى main أو merge أو Release أو production deployment.
+
+### أحدث CI مؤكد لـ PR #60
+- Workflow run `53182401756` على head `62c8ce773edead3a438f5e3cd7feccbd36f30a93` اكتمل `completed / success`.
+- Windows job `164688905267` اكتمل بنجاح. سجل الخطوات يثبت نجاح إعداد Runner وcheckout وNode وRust وMSVC، بناء llama-server CPU، تجهيز runtime، تنزيل Qwen إلى مجلد CI المؤقت، local inference smoke test، frontend build، Rust tests، تثبيت Tauri CLI، فحص استبعاد Qwen من مدخلات المثبت، NSIS build ورفع Artifact. خطوة نشر Release كانت `skipped`.
+- سجل Rust الفعلي: `18 passed; 0 failed; 0 ignored`.
+- Artifact الحالي: `18419840573`، الاسم `abanoubai-windows-local-chat`، الحجم `6,465,738 bytes`، SHA-256 `ff3f2fd4edd8d9a00757cade92fc7891c19350be9261809a8862ccabcb5d4c2b`، ينتهي `2027-01-15T18:57:28Z`. هذا Artifact مؤقت من Actions وليس GitHub Release؛ Qwen غير مضمّن ويظل تنزيله الأولي مطلوبًا.
+- تحذير Node 20 ما زال ظاهرًا على checkout@v4 وsetup-node@v4 وcache@v4 وupload-artifact@v4 وilammy/msvc-dev-cmd@v1، مع DEP0040 وDEP0169 من Node أثناء خطوات الرفع. لم تتسبب التحذيرات في فشل هذا التشغيل.
+
+### إعادة تدقيق فرع intent
+- تمت قراءة `desktop-app/src/main.rs` مباشرة من الفرع `fix/agent-file-intent-recovery-20261224`؛ blob SHA هو `ddfc4f88a2ce2ef4aa5961461e5370e1d0c386c7`.
+- لا توجد في هذا الملف بصمات source/destination أو تنفيذ durable operation intent. وجود كلمة intent في الملف لا يثبت تنفيذ الآلية؛ مواضع التنفيذ الفعلية ما زالت تعتمد على `RECOVERY_BLOCKED:` وحماية عدم إعادة المحاولة.
+- دوال copy/move/rename تنفذ أثر filesystem قبل تحديث نتيجة خطوة SQLite. نسخ المجلدات يتم عنصرًا بعنصر؛ الفشل الجزئي قد يترك وجهة جزئية. الوجهة الموجودة تُرفض ولا تُستبدل. لا توجد آلية تلقائية آمنة لتحديد هل الوجهة الجزئية ناتجة عن المحاولة السابقة أو ملف سابق مستقل.
+- لذلك يظل السبب الجذري قائمًا: filesystem وSQLite ليسا معاملة ذرية واحدة، والفرع المسمى intent لا يحتوي intent durable أو fingerprints أو recovery fault-injection tests. لا يتم اعتبار العائق محلولًا.
+
+### مراجعة عامة للمصادر
+- GitHub أعلن إزالة Node 20 من Actions runners في 2026-09-23: https://blog.github.com/changelog/2026-09-23-node-20-is-no-longer-available-in-github-actions/
+- توثيق llama.cpp الرسمي يبين تشغيل `llama-server.exe` على Windows مع GGUF محلي، والاستماع الافتراضي على loopback `127.0.0.1:9931`: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+- نتائج البحث الحالية تؤكد استمرار توفر Windows x64 CPU ضمن إصدارات llama.cpp؛ هذا لا يثبت اختبارًا على جهاز HP: https://github.com/ggml-org/llama.cpp/releases
+
+### الحالة بعد هذا التشغيل
+- **منفذ:** توثيق حالة CI الجديدة وArtifact والتحقيق في فرع intent.
+- **مختبر:** CI run `53182401756` ناجح؛ Rust `18 passed; 0 failed`؛ llama-server CPU، Qwen smoke inference، frontend، NSIS ورفع Artifact.
+- **مقترح / مفتوح:** تنفيذ durable intent + source/destination fingerprints + explicit partial/conflict states + crash fault-injection tests على فرع مستقل مبني على أحدث سلسلة الكود.
+- **BLOCKED:** clean install، offline restart، RTL end-to-end، RAM/startup/throughput على HP EliteBook 840 G1؛ لم يُستخدم جهاز المستخدم.
+- **مكتمل:** لا يوجد قبول نهائي للمنتج ولا Release دائم.
+- **متاح للتنزيل:** Artifact `18419840573` حتى `2027-01-15T18:57:28Z`؛ مؤقت وليس Release.
+- **العائق التالي:** تصميم آلية استرداد ملفات لا تعتمد على وجود الوجهة وحده ولا تستبدل ملفات سابقة، ثم اختبارات crash injection.
+- **ما يحتاجه المستخدم:** لا شيء حاليًا.
+- لا main write، لا merge، لا Release، ولا production deployment.
